@@ -1,0 +1,131 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../**/*.blade.php';
+@source '../**/*.js';
+@source '../**/*.vue';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* GitHub Primer Light Default */
+:root {
+    --gog-canvas: #FFFFFF;
+    --gog-canvas-inset: #F6F8FA;
+    --gog-header-bg: #F6F8FA;
+    --gog-surface: #FFFFFF;
+    --gog-surface-muted: #F6F8FA;
+    --gog-btn-bg: #F6F8FA;
+    --gog-btn-hover: #F3F4F6;
+    --gog-line: #D0D7DE;
+    --gog-line-muted: #D8DEE4;
+    --gog-ink: #1F2328;
+    --gog-ink-muted: #656D76;
+    --gog-ink-subtle: #6E7781;
+    --gog-accent: #1F883D;
+    --gog-accent-hover: #1A7F37;
+    --gog-on-accent: #FFFFFF;
+    --gog-accent-soft: #DAFBE1;
+    --gog-accent-ink: #116329;
+    --gog-accent-line: #82E596;
+    --gog-link: #0969DA;
+    --gog-danger: #CF222E;
+    --gog-danger-soft: #FFEBE9;
+    --gog-danger-line: #FF8182;
+    --gog-nav-indicator: #FD8C73;
+    color-scheme: light;
+}
+
+/* GitHub Primer Dark Default */
+.dark {
+    --gog-canvas: #0D1117;
+    --gog-canvas-inset: #010409;
+    --gog-header-bg: #010409;
+    --gog-surface: #161B22;
+    --gog-surface-muted: #21262D;
+    --gog-btn-bg: #21262D;
+    --gog-btn-hover: #30363D;
+    --gog-line: #30363D;
+    --gog-line-muted: #21262D;
+    --gog-ink: #E6EDF3;
+    --gog-ink-muted: #848D97;
+    --gog-ink-subtle: #7D8590;
+    --gog-accent: #238636;
+    --gog-accent-hover: #2EA043;
+    --gog-on-accent: #FFFFFF;
+    --gog-accent-soft: #12261E;
+    --gog-accent-ink: #3FB950;
+    --gog-accent-line: #238636;
+    --gog-link: #2F81F7;
+    --gog-danger: #F85149;
+    --gog-danger-soft: #2D1215;
+    --gog-danger-line: #F85149;
+    --gog-nav-indicator: #F78166;
+    color-scheme: dark;
+}
+
+@theme inline {
+    --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+    --font-display: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif;
+    --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+
+    --color-canvas: var(--gog-canvas);
+    --color-canvas-inset: var(--gog-canvas-inset);
+    --color-header-bg: var(--gog-header-bg);
+    --color-surface: var(--gog-surface);
+    --color-surface-muted: var(--gog-surface-muted);
+    --color-btn-bg: var(--gog-btn-bg);
+    --color-btn-hover: var(--gog-btn-hover);
+    --color-line: var(--gog-line);
+    --color-line-muted: var(--gog-line-muted);
+    --color-ink: var(--gog-ink);
+    --color-ink-muted: var(--gog-ink-muted);
+    --color-ink-subtle: var(--gog-ink-subtle);
+    --color-accent: var(--gog-accent);
+    --color-accent-hover: var(--gog-accent-hover);
+    --color-on-accent: var(--gog-on-accent);
+    --color-accent-soft: var(--gog-accent-soft);
+    --color-accent-ink: var(--gog-accent-ink);
+    --color-accent-line: var(--gog-accent-line);
+    --color-link: var(--gog-link);
+    --color-danger: var(--gog-danger);
+    --color-danger-soft: var(--gog-danger-soft);
+    --color-danger-line: var(--gog-danger-line);
+    --color-nav-indicator: var(--gog-nav-indicator);
+}
+
+@layer base {
+    html {
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+        background-color: var(--gog-canvas);
+        color: var(--gog-ink);
+        font-size: 1rem;
+        line-height: 1.5;
+    }
+
+    button:not(:disabled),
+    a[href] {
+        cursor: pointer;
+    }
+}
+
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background-color: var(--gog-line);
+    border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background-color: var(--gog-ink-subtle);
+}

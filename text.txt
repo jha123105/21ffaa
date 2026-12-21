@@ -1,0 +1,923 @@
+yushie@Samsung:/opt/lampp/htdocs/gog$ cd /opt/lampp/htdocs/gog
+
+echo "=== ENV (broadcast / reverb / url / disk, secret masked) ==="
+grep -E '^(APP_URL|BROADCAST_|REVERB_|VITE_REVERB_|SESSION_DRIVER|FILESYSTEM_DISK)' .env 2>/dev/null | sed -E 's/(SECRET=).+/\1[MASKED]/'
+
+echo "=== PHP UPLOAD LIMITS ==="
+php -r 'echo "CLI upload_max_filesize=" . ini_get("upload_max_filesize") . " post_max_size=" . ini_get("post_max_size") . " max_file_uploads=" . ini_get("max_file_uploads") . "\n";'
+grep -E '^(upload_max_filesize|post_max_size|max_file_uploads)' /opt/lampp/etc/php.ini 2>/dev/null || true
+
+echo "=== REVERB PACKAGES & PROCESS ==="
+grep -E '"laravel/reverb"|"laravel-echo"|"pusher-js"' composer.json package.json 2>/dev/null || true
+ps aux | grep -i '[r]everb' || echo "No reverb process running"
+ss -tlnp 2>/dev/null | grep -E ':8080|:6001|:8000' || true
+
+echo "=== MIGRATE STATUS ==="
+php artisan migrate:status
+
+echo "=== BOOTSTRAP/APP.PHP ==="
+cat bootstrap/app.php
+
+echo "=== ECHO CONFIG ==="
+cat resources/js/echo.js 2>/dev/null || ls -la resources/js/
+
+echo "=== BROADCASTING / REVERB / FILESYSTEMS ==="
+cat config/broadcasting.php 2>/dev/null || true
+echo "--- config/reverb.php ---"
+cat config/reverb.php 2>/dev/null || echo "No config/reverb.php"
+echo "--- config/filesystems.php ---"
+cat config/filesystems.php 2>/dev/null || true
+
+echo "=== STORAGE/APP LAYOUT ==="
+ls -la storage/app 2>/dev/null || true
+
+echo "=== DRIVE CONTROLLER ==="
+cat app/Http/Controllers/DriveController.php 2>/dev/null || true
+=== ENV (broadcast / reverb / url / disk, secret masked) ===
+APP_URL=http://localhost:8000
+SESSION_DRIVER=database
+BROADCAST_CONNECTION=reverb
+FILESYSTEM_DISK=local
+BROADCAST_CONNECTION=reverb
+REVERB_SERVER_HOST=127.0.0.1
+REVERB_SERVER_PORT=8080
+REVERB_HOST=127.0.0.1
+REVERB_PORT=8080
+REVERB_SCHEME=http
+VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"
+VITE_REVERB_HOST=auto
+VITE_REVERB_PORT="${REVERB_PORT}"
+VITE_REVERB_SCHEME="${REVERB_SCHEME}"
+REVERB_APP_ID=143668
+REVERB_APP_KEY=2ecc5ac06e62022eb4d5
+REVERB_APP_SECRET=[MASKED]
+=== PHP UPLOAD LIMITS ===
+CLI upload_max_filesize=2M post_max_size=8M max_file_uploads=20
+post_max_size = 50G
+upload_max_filesize = 50G
+max_file_uploads = 9999
+=== REVERB PACKAGES & PROCESS ===
+composer.json:        "laravel/reverb": "^1.15",
+package.json:        "laravel-echo": "^2.6.3",
+package.json:        "pusher-js": "^8.6.0",
+yushie     29770  0.0  0.3 138216 52720 pts/0    S+   00:00   0:02 php artisan reverb:start --debug
+LISTEN 0      128                   127.0.0.1:8000       0.0.0.0:*    users:(("php",pid=38847,fd=9))        
+LISTEN 0      511                   127.0.0.1:8080       0.0.0.0:*    users:(("php",pid=29770,fd=8))        
+=== MIGRATE STATUS ===
+
+  Migration name .................................................................................................................... Batch / Status  
+  0001_01_01_000000_create_users_table ..................................................................................................... [1] Ran  
+  0001_01_01_000001_create_cache_table ..................................................................................................... [1] Ran  
+  0001_01_01_000002_create_jobs_table ...................................................................................................... [1] Ran  
+  2026_12_21_000001_create_ip_control_and_settings_tables .................................................................................. [1] Ran  
+  2026_12_21_000002_create_drive_tables .................................................................................................... [2] Ran  
+  2026_12_21_000003_create_forum_tables .................................................................................................... [3] Ran  
+  2026_12_21_000004_create_chat_messages_table ............................................................................................. [4] Ran  
+  2026_12_21_145002_create_permission_tables ............................................................................................... [1] Ran  
+  2026_12_22_000001_add_username_to_users_table ............................................................................................ [5] Ran  
+  2026_12_22_000005_create_chat_conversations_tables ....................................................................................... [6] Ran  
+
+=== BOOTSTRAP/APP.PHP ===
+<?php
+
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+        commands: __DIR__.'/../routes/console.php',
+        channels: __DIR__.'/../routes/channels.php',
+        health: '/up',
+    )
+    ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->trustProxies(at: ['127.0.0.1', '::1']);
+
+        $middleware->web(append: [
+            \App\Http\Middleware\HandleInertiaRequests::class,
+            \App\Http\Middleware\EnforceTailscaleIp::class,
+        ]);
+
+        $middleware->alias([
+            'role' => \Spatie\Permission\Middleware\RoleMiddleware::class,
+            'permission' => \Spatie\Permission\Middleware\PermissionMiddleware::class,
+            'role_or_permission' => \Spatie\Permission\Middleware\RoleOrPermissionMiddleware::class,
+        ]);
+    })
+    ->withExceptions(function (Exceptions $exceptions): void {
+        //
+    })->create();
+=== ECHO CONFIG ===
+import Echo from 'laravel-echo';
+import Pusher from 'pusher-js';
+
+let echoInstance = null;
+
+function readCsrfHeaders() {
+    const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+    };
+
+    const metaToken = document.querySelector('meta[name="csrf-token"]')?.content;
+    if (metaToken) {
+        headers['X-CSRF-TOKEN'] = metaToken;
+    }
+
+    const xsrfPair = document.cookie
+        .split('; ')
+        .find((row) => row.startsWith('XSRF-TOKEN='));
+
+    if (xsrfPair) {
+        const value = xsrfPair.split('=').slice(1).join('=');
+        headers['X-XSRF-TOKEN'] = decodeURIComponent(value);
+    }
+
+    return headers;
+}
+
+export function getEcho() {
+    const key = import.meta.env.VITE_REVERB_APP_KEY;
+    if (!key) {
+        return null;
+    }
+
+    if (echoInstance) {
+        return echoInstance;
+    }
+
+    window.Pusher = Pusher;
+
+    const envHost = import.meta.env.VITE_REVERB_HOST;
+    const wsHost = !envHost || envHost === 'auto' ? window.location.hostname : envHost;
+    const scheme = import.meta.env.VITE_REVERB_SCHEME ?? 'http';
+    const port = Number(import.meta.env.VITE_REVERB_PORT ?? 8080);
+
+    echoInstance = new Echo({
+        broadcaster: 'reverb',
+        key,
+        wsHost,
+        wsPort: port,
+        wssPort: port,
+        forceTLS: scheme === 'https',
+        enabledTransports: ['ws', 'wss'],
+        authorizer: (channel) => ({
+            authorize: (socketId, callback) => {
+                fetch('/broadcasting/auth', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: readCsrfHeaders(),
+                    body: JSON.stringify({
+                        socket_id: socketId,
+                        channel_name: channel.name,
+                    }),
+                })
+                    .then(async (res) => {
+                        if (!res.ok) {
+                            const text = await res.text();
+                            throw new Error(text || `Broadcast auth failed (${res.status})`);
+                        }
+
+                        return res.json();
+                    })
+                    .then((data) => callback(null, data))
+                    .catch((error) => callback(error, null));
+            },
+        }),
+    });
+
+    window.Echo = echoInstance;
+
+    return echoInstance;
+}
+
+export { readCsrfHeaders };
+=== BROADCASTING / REVERB / FILESYSTEMS ===
+<?php
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Default Broadcaster
+    |--------------------------------------------------------------------------
+    |
+    | This option controls the default broadcaster that will be used by the
+    | framework when an event needs to be broadcast. You may set this to
+    | any of the connections defined in the "connections" array below.
+    |
+    | Supported: "reverb", "pusher", "ably", "mercure", "redis", "log", "null"
+    |
+    */
+
+    'default' => env('BROADCAST_CONNECTION', 'null'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Broadcast Connections
+    |--------------------------------------------------------------------------
+    |
+    | Here you may define all of the broadcast connections that will be used
+    | to broadcast events to other systems or over WebSockets. Samples of
+    | each available type of connection are provided inside this array.
+    |
+    */
+
+    'connections' => [
+
+        'reverb' => [
+            'driver' => 'reverb',
+            'key' => env('REVERB_APP_KEY'),
+            'secret' => env('REVERB_APP_SECRET'),
+            'app_id' => env('REVERB_APP_ID'),
+            'options' => [
+                'host' => env('REVERB_HOST'),
+                'port' => env('REVERB_PORT', 443),
+                'scheme' => env('REVERB_SCHEME', 'https'),
+                'useTLS' => env('REVERB_SCHEME', 'https') === 'https',
+            ],
+            'client_options' => [
+                // Guzzle client options: https://docs.guzzlephp.org/en/stable/request-options.html
+            ],
+        ],
+
+        'pusher' => [
+            'driver' => 'pusher',
+            'key' => env('PUSHER_APP_KEY'),
+            'secret' => env('PUSHER_APP_SECRET'),
+            'app_id' => env('PUSHER_APP_ID'),
+            'options' => [
+                'cluster' => env('PUSHER_APP_CLUSTER'),
+                'host' => env('PUSHER_HOST') ?: 'api-'.env('PUSHER_APP_CLUSTER', 'mt1').'.pusher.com',
+                'port' => env('PUSHER_PORT', 443),
+                'scheme' => env('PUSHER_SCHEME', 'https'),
+                'encrypted' => true,
+                'useTLS' => env('PUSHER_SCHEME', 'https') === 'https',
+            ],
+            'client_options' => [
+                // Guzzle client options: https://docs.guzzlephp.org/en/stable/request-options.html
+            ],
+        ],
+
+        'ably' => [
+            'driver' => 'ably',
+            'key' => env('ABLY_KEY'),
+        ],
+
+        'mercure' => [
+            'driver' => 'mercure',
+            'url' => env('MERCURE_URL'),
+            'public_url' => env('MERCURE_PUBLIC_URL'),
+            'secret' => env('MERCURE_JWT_SECRET'),
+            'encryption_key' => env('MERCURE_ENCRYPTION_KEY'),
+            'claims' => [
+                'iss' => env('MERCURE_JWT_ISSUER'),
+                'client_id' => env('APP_NAME'),
+            ],
+            'cookie_name' => env('MERCURE_COOKIE_NAME'),
+            'subscribe_expiration' => (int) env('MERCURE_SUBSCRIBE_EXPIRATION', 5),
+            'async' => (bool) env('MERCURE_ASYNC', false),
+        ],
+
+        'log' => [
+            'driver' => 'log',
+        ],
+
+        'null' => [
+            'driver' => 'null',
+        ],
+
+    ],
+
+];
+--- config/reverb.php ---
+<?php
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Default Reverb Server
+    |--------------------------------------------------------------------------
+    |
+    | This option controls the default server used by Reverb to handle
+    | incoming messages as well as broadcasting message to all your
+    | connected clients. At this time only "reverb" is supported.
+    |
+    */
+
+    'default' => env('REVERB_SERVER', 'reverb'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Reverb Servers
+    |--------------------------------------------------------------------------
+    |
+    | Here you may define details for each of the supported Reverb servers.
+    | Each server has its own configuration options that are defined in
+    | the array below. You should ensure all the options are present.
+    |
+    */
+
+    'servers' => [
+
+        'reverb' => [
+            'host' => env('REVERB_SERVER_HOST', '0.0.0.0'),
+            'port' => env('REVERB_SERVER_PORT', 8080),
+            'path' => env('REVERB_SERVER_PATH', ''),
+            'hostname' => env('REVERB_HOST'),
+            'options' => [
+                'tls' => [],
+            ],
+            'max_request_size' => env('REVERB_MAX_REQUEST_SIZE', 10_000),
+            'scaling' => [
+                'enabled' => env('REVERB_SCALING_ENABLED', false),
+                'channel' => env('REVERB_SCALING_CHANNEL', 'reverb'),
+                'server' => [
+                    'url' => env('REDIS_URL'),
+                    'host' => env('REDIS_HOST', '127.0.0.1'),
+                    'port' => env('REDIS_PORT', '6379'),
+                    'username' => env('REDIS_USERNAME'),
+                    'password' => env('REDIS_PASSWORD'),
+                    'database' => env('REDIS_DB', '0'),
+                    'timeout' => env('REDIS_TIMEOUT', 60),
+                ],
+            ],
+            'pulse_ingest_interval' => env('REVERB_PULSE_INGEST_INTERVAL', 15),
+            'telescope_ingest_interval' => env('REVERB_TELESCOPE_INGEST_INTERVAL', 15),
+        ],
+
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Reverb Applications
+    |--------------------------------------------------------------------------
+    |
+    | Here you may define how Reverb applications are managed. If you choose
+    | to use the "config" provider, you may define an array of apps which
+    | your server will support, including their connection credentials.
+    |
+    */
+
+    'apps' => [
+
+        'provider' => 'config',
+
+        'apps' => [
+            [
+                'key' => env('REVERB_APP_KEY'),
+                'secret' => env('REVERB_APP_SECRET'),
+                'app_id' => env('REVERB_APP_ID'),
+                'options' => [
+                    'host' => env('REVERB_HOST'),
+                    'port' => env('REVERB_PORT', 443),
+                    'scheme' => env('REVERB_SCHEME', 'https'),
+                    'useTLS' => env('REVERB_SCHEME', 'https') === 'https',
+                ],
+                'allowed_origins' => ['*'],
+                'ping_interval' => env('REVERB_APP_PING_INTERVAL', 60),
+                'activity_timeout' => env('REVERB_APP_ACTIVITY_TIMEOUT', 30),
+                'max_connections' => env('REVERB_APP_MAX_CONNECTIONS'),
+                'max_message_size' => env('REVERB_APP_MAX_MESSAGE_SIZE', 10_000),
+                'max_channels_per_connection' => env('REVERB_APP_MAX_CHANNELS_PER_CONNECTION', 1000),
+                'accept_client_events_from' => env('REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM', 'members'),
+                'rate_limiting' => [
+                    'enabled' => env('REVERB_APP_RATE_LIMITING_ENABLED', false),
+                    'max_attempts' => env('REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS', 60),
+                    'decay_seconds' => env('REVERB_APP_RATE_LIMIT_DECAY_SECONDS', 60),
+                    'terminate_on_limit' => env('REVERB_APP_RATE_LIMIT_TERMINATE', false),
+                ],
+            ],
+        ],
+
+    ],
+
+];
+--- config/filesystems.php ---
+<?php
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Default Filesystem Disk
+    |--------------------------------------------------------------------------
+    |
+    | Here you may specify the default filesystem disk that should be used
+    | by the framework. The "local" disk, as well as a variety of cloud
+    | based disks are available to your application for file storage.
+    |
+    */
+
+    'default' => env('FILESYSTEM_DISK', 'local'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Filesystem Disks
+    |--------------------------------------------------------------------------
+    |
+    | Below you may configure as many filesystem disks as necessary, and you
+    | may even configure multiple disks for the same driver. Examples for
+    | most supported storage drivers are configured here for reference.
+    |
+    | Supported drivers: "local", "ftp", "sftp", "s3"
+    |
+    */
+
+    'disks' => [
+
+        'local' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private'),
+            'serve' => true,
+            'throw' => false,
+            'report' => false,
+        ],
+
+        'public' => [
+            'driver' => 'local',
+            'root' => storage_path('app/public'),
+            'url' => rtrim(env('APP_URL', 'http://localhost'), '/').'/storage',
+            'visibility' => 'public',
+            'throw' => false,
+            'report' => false,
+        ],
+
+        's3' => [
+            'driver' => 's3',
+            'key' => env('AWS_ACCESS_KEY_ID'),
+            'secret' => env('AWS_SECRET_ACCESS_KEY'),
+            'region' => env('AWS_DEFAULT_REGION'),
+            'bucket' => env('AWS_BUCKET'),
+            'url' => env('AWS_URL'),
+            'endpoint' => env('AWS_ENDPOINT'),
+            'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
+            'throw' => false,
+            'report' => false,
+        ],
+
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Symbolic Links
+    |--------------------------------------------------------------------------
+    |
+    | Here you may configure the symbolic links that will be created when the
+    | `storage:link` Artisan command is executed. The array keys should be
+    | the locations of the links and the values should be their targets.
+    |
+    */
+
+    'links' => [
+        public_path('storage') => storage_path('app/public'),
+    ],
+
+];
+=== STORAGE/APP LAYOUT ===
+total 20
+drwxrwxr-x 4 yushie yushie 4096 Sep 30 21:56 .
+drwxrwxr-x 6 yushie yushie 4096 Dec 21 23:15 ..
+-rw-rw-r-- 1 yushie yushie   33 Sep 30 21:56 .gitignore
+drwxrwxr-x 3 yushie yushie 4096 Dec 22 00:31 private
+drwxrwxr-x 2 yushie yushie 4096 Sep 30 21:56 public
+=== DRIVE CONTROLLER ===
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\UserRole;
+use App\Models\DriveFile;
+use App\Models\Folder;
+use App\Models\FolderPermission;
+use App\Models\User;
+use App\Services\DriveAccessService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Inertia\Inertia;
+use Inertia\Response;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class DriveController extends Controller
+{
+    public function index(Request $request, DriveAccessService $access): Response
+    {
+        $user = $request->user();
+        $isAdmin = $access->isAdmin($user);
+        $search = trim((string) $request->query('search', ''));
+        $folderId = $request->query('folder');
+        $currentFolder = null;
+
+        if ($folderId !== null && $folderId !== '') {
+            $currentFolder = Folder::query()->with('creator:id,name')->findOrFail((int) $folderId);
+            abort_unless($access->canViewFolder($user, $currentFolder), 403, 'You do not have permission to view this folder.');
+        }
+
+        if ($search !== '') {
+            $folders = Folder::query()
+                ->with('creator:id,name')
+                ->withCount(['children', 'files', 'permissions'])
+                ->where('name', 'like', "%{$search}%")
+                ->orderBy('name')
+                ->get()
+                ->filter(fn (Folder $folder) => $access->canViewFolder($user, $folder))
+                ->values();
+
+            $files = DriveFile::query()
+                ->with(['uploader:id,name', 'folder:id,name'])
+                ->where('original_name', 'like', "%{$search}%")
+                ->orderByDesc('created_at')
+                ->get()
+                ->filter(fn (DriveFile $file) => $access->canViewFile($user, $file))
+                ->values();
+        } else {
+            $folders = Folder::query()
+                ->with('creator:id,name')
+                ->withCount(['children', 'files', 'permissions'])
+                ->where('parent_id', $currentFolder?->id)
+                ->orderBy('name')
+                ->get()
+                ->filter(fn (Folder $folder) => $access->canViewFolder($user, $folder))
+                ->values();
+
+            $files = DriveFile::query()
+                ->with(['uploader:id,name', 'folder:id,name'])
+                ->where('folder_id', $currentFolder?->id)
+                ->orderByDesc('created_at')
+                ->get();
+        }
+
+        $sharedFolders = ($currentFolder === null && $search === '')
+            ? $access->sharedFoldersHiddenFromRoot($user)->map(fn (Folder $folder) => [
+                'id' => $folder->id,
+                'name' => $folder->name,
+                'visibility' => $folder->visibility,
+                'can_upload' => $access->canUploadToFolder($user, $folder),
+            ])->values()
+            : collect();
+
+        $folderPermissions = [];
+        $assignableUsers = [];
+
+        if ($isAdmin && $currentFolder !== null) {
+            $folderPermissions = FolderPermission::query()
+                ->with(['user:id,name,username', 'granter:id,name'])
+                ->where('folder_id', $currentFolder->id)
+                ->get()
+                ->sortBy(fn (FolderPermission $perm) => strtolower($perm->user?->name ?? ''))
+                ->values()
+                ->map(fn (FolderPermission $perm) => [
+                    'id' => $perm->id,
+                    'user_id' => $perm->user_id,
+                    'user_name' => $perm->user?->name ?? 'Deleted User',
+                    'user_username' => $perm->user?->username ?? '',
+                    'can_view' => $perm->can_view,
+                    'can_upload' => $perm->can_upload,
+                    'granted_by' => $perm->granter?->name ?? 'System',
+                ]);
+
+            $assignableUsers = User::query()
+                ->role(UserRole::User->value)
+                ->orderBy('name')
+                ->get(['id', 'name', 'username'])
+                ->map(fn (User $member) => [
+                    'id' => $member->id,
+                    'name' => $member->name,
+                    'username' => $member->username,
+                ]);
+        }
+
+        return Inertia::render('Drive/Index', [
+            'isAdmin' => $isAdmin,
+            'search' => $search,
+            'canCreateFolder' => $isAdmin && $search === '',
+            'canUploadHere' => $search === '' && $access->canUploadToFolder($user, $currentFolder),
+            'maxUploadLabel' => $this->maxUploadLabel(),
+            'currentFolder' => $currentFolder ? [
+                'id' => $currentFolder->id,
+                'name' => $currentFolder->name,
+                'parent_id' => $currentFolder->parent_id,
+                'visibility' => $currentFolder->visibility,
+                'can_upload' => $access->canUploadToFolder($user, $currentFolder),
+                'can_manage' => $isAdmin,
+                'created_by' => $currentFolder->creator?->name ?? 'System',
+            ] : null,
+            'breadcrumbs' => $currentFolder ? $access->breadcrumbs($user, $currentFolder) : [],
+            'sharedFolders' => $sharedFolders,
+            'folders' => $folders->map(fn (Folder $folder) => [
+                'id' => $folder->id,
+                'name' => $folder->name,
+                'visibility' => $folder->visibility,
+                'subfolders_count' => $folder->children_count,
+                'files_count' => $folder->files_count,
+                'permissions_count' => $isAdmin ? $folder->permissions_count : null,
+                'can_upload' => $access->canUploadToFolder($user, $folder),
+                'can_manage' => $isAdmin,
+                'created_by' => $folder->creator?->name ?? 'System',
+                'updated_at' => $folder->updated_at?->format('M j, Y g:i A'),
+            ]),
+            'files' => $files->map(function (DriveFile $file) use ($user, $access) {
+                $previewKind = $file->previewKind();
+                $canModify = $access->canModifyFile($user, $file);
+
+                return [
+                    'id' => $file->id,
+                    'folder_id' => $file->folder_id,
+                    'folder_name' => $file->folder?->name ?? 'My Drive',
+                    'original_name' => $file->original_name,
+                    'mime_type' => $file->mime_type,
+                    'size_human' => $file->humanSize(),
+                    'extension' => strtoupper(pathinfo($file->original_name, PATHINFO_EXTENSION) ?: 'FILE'),
+                    'can_preview' => $previewKind !== null,
+                    'preview_kind' => $previewKind,
+                    'can_rename' => $canModify,
+                    'can_delete' => $canModify,
+                    'uploaded_by' => $file->uploader?->name ?? 'System',
+                    'created_at' => $file->created_at?->format('M j, Y g:i A'),
+                    'download_url' => route('drive.files.download', $file),
+                    'preview_url' => $previewKind !== null ? route('drive.files.preview', $file) : null,
+                ];
+            }),
+            'folderPermissions' => $folderPermissions,
+            'assignableUsers' => $assignableUsers,
+        ]);
+    }
+
+    public function storeFolder(Request $request, DriveAccessService $access): RedirectResponse
+    {
+        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can create folders.');
+
+        $request->merge([
+            'name' => trim((string) $request->input('name', '')),
+            'parent_id' => $request->input('parent_id') ?: null,
+        ]);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+            'parent_id' => ['nullable', 'integer', 'exists:folders,id'],
+            'visibility' => ['required', Rule::in(['members', 'restricted'])],
+        ]);
+
+        $duplicate = Folder::query()
+            ->where('parent_id', $validated['parent_id'])
+            ->whereRaw('LOWER(name) = ?', [Str::lower($validated['name'])])
+            ->exists();
+
+        if ($duplicate) {
+            return back()->with('error', "A folder named \"{$validated['name']}\" already exists here.");
+        }
+
+        $folder = Folder::create([
+            'name' => $validated['name'],
+            'parent_id' => $validated['parent_id'],
+            'visibility' => $validated['visibility'],
+            'created_by' => $request->user()->id,
+        ]);
+
+        return back()->with('success', "Created folder \"{$folder->name}\".");
+    }
+
+    public function updateFolder(Request $request, Folder $folder, DriveAccessService $access): RedirectResponse
+    {
+        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can edit folders.');
+
+        $request->merge([
+            'name' => trim((string) $request->input('name', '')),
+        ]);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:160'],
+            'visibility' => ['required', Rule::in(['members', 'restricted'])],
+        ]);
+
+        $duplicate = Folder::query()
+            ->where('parent_id', $folder->parent_id)
+            ->where('id', '!=', $folder->id)
+            ->whereRaw('LOWER(name) = ?', [Str::lower($validated['name'])])
+            ->exists();
+
+        if ($duplicate) {
+            return back()->with('error', "Another folder named \"{$validated['name']}\" already exists at this level.");
+        }
+
+        $folder->update($validated);
+
+        return back()->with('success', "Updated folder \"{$folder->name}\".");
+    }
+
+    public function destroyFolder(Request $request, Folder $folder, DriveAccessService $access): RedirectResponse
+    {
+        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can delete folders.');
+
+        $parentId = $folder->parent_id;
+        $folderName = $folder->name;
+
+        // Clean up physical private files across the entire folder subtree first
+        $subtreeIds = $access->subtreeFolderIds($folder->id);
+        $files = DriveFile::query()->whereIn('folder_id', $subtreeIds)->get(['id', 'disk', 'stored_path']);
+
+        foreach ($files as $file) {
+            Storage::disk($file->disk)->delete($file->stored_path);
+        }
+
+        $folder->delete();
+
+        $redirect = $parentId
+            ? redirect()->route('drive.index', ['folder' => $parentId])
+            : redirect()->route('drive.index');
+
+        return $redirect->with('success', "Deleted folder \"{$folderName}\" and {$files->count()} file(s).");
+    }
+
+    public function savePermission(Request $request, Folder $folder, DriveAccessService $access): RedirectResponse
+    {
+        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can manage folder access.');
+
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'can_view' => ['required', 'boolean'],
+            'can_upload' => ['required', 'boolean'],
+        ]);
+
+        $targetUser = User::query()->findOrFail($validated['user_id']);
+
+        if ($access->isAdmin($targetUser)) {
+            return back()->with('error', 'Admins and Super Admins already have full access to all folders.');
+        }
+
+        $canUpload = (bool) $validated['can_upload'];
+        $canView = $canUpload ? true : (bool) $validated['can_view'];
+
+        FolderPermission::query()->updateOrCreate(
+            [
+                'folder_id' => $folder->id,
+                'user_id' => $targetUser->id,
+            ],
+            [
+                'can_view' => $canView,
+                'can_upload' => $canUpload,
+                'granted_by' => $request->user()->id,
+            ]
+        );
+
+        return back()->with('success', "Updated permissions for {$targetUser->name} on \"{$folder->name}\".");
+    }
+
+    public function destroyPermission(
+        Request $request,
+        Folder $folder,
+        FolderPermission $permission,
+        DriveAccessService $access
+    ): RedirectResponse {
+        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can manage folder access.');
+        abort_unless($permission->folder_id === $folder->id, 404);
+
+        $permission->delete();
+
+        return back()->with('success', 'Removed folder access override.');
+    }
+
+    public function storeFiles(Request $request, DriveAccessService $access): RedirectResponse
+    {
+        $folderId = $request->input('folder_id') ?: null;
+        $folder = $folderId !== null ? Folder::query()->findOrFail((int) $folderId) : null;
+
+        abort_unless($access->canUploadToFolder($request->user(), $folder), 403, 'You do not have upload permission for this folder.');
+
+        $validated = $request->validate([
+            'folder_id' => ['nullable', 'integer', 'exists:folders,id'],
+            'files' => ['required', 'array', 'min:1', 'max:20'],
+            'files.*' => ['required', 'file', 'max:102400'], // 100 MB (capped by php.ini)
+        ]);
+
+        $count = 0;
+
+        foreach ($validated['files'] as $uploaded) {
+            $originalName = Str::limit(basename($uploaded->getClientOriginalName()), 240, '');
+            $extension = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', (string) $uploaded->getClientOriginalExtension()));
+            $storedFilename = (string) Str::uuid().($extension !== '' ? ".{$extension}" : '');
+
+            $storedPath = Storage::disk('local')->putFileAs('drive', $uploaded, $storedFilename);
+
+            if ($storedPath === false) {
+                return back()->with('error', "Failed to store \"{$originalName}\" on disk.");
+            }
+
+            DriveFile::create([
+                'folder_id' => $folder?->id,
+                'original_name' => $originalName !== '' ? $originalName : $storedFilename,
+                'stored_path' => $storedPath,
+                'disk' => 'local',
+                'mime_type' => Str::limit((string) ($uploaded->getMimeType() ?: 'application/octet-stream'), 150, ''),
+                'size' => (int) ($uploaded->getSize() ?: 0),
+                'uploaded_by' => $request->user()->id,
+            ]);
+
+            $count++;
+        }
+
+        return back()->with('success', "Uploaded {$count} file(s) securely.");
+    }
+
+    public function download(Request $request, DriveFile $driveFile, DriveAccessService $access): StreamedResponse
+    {
+        abort_unless($access->canViewFile($request->user(), $driveFile), 403, 'You do not have permission to download this file.');
+        abort_unless(Storage::disk($driveFile->disk)->exists($driveFile->stored_path), 404, 'File missing from private storage.');
+
+        return Storage::disk($driveFile->disk)->download(
+            $driveFile->stored_path,
+            $driveFile->safeDownloadName(),
+            ['X-Content-Type-Options' => 'nosniff']
+        );
+    }
+
+    public function preview(Request $request, DriveFile $driveFile, DriveAccessService $access): BinaryFileResponse
+    {
+        abort_unless($access->canViewFile($request->user(), $driveFile), 403, 'You do not have permission to preview this file.');
+        abort_unless($driveFile->previewKind() !== null, 415, 'Preview is disabled for this file type. Please download it instead.');
+        abort_unless(Storage::disk($driveFile->disk)->exists($driveFile->stored_path), 404, 'File missing from private storage.');
+
+        $mime = str_starts_with(strtolower($driveFile->mime_type), 'text/plain')
+            ? 'text/plain; charset=UTF-8'
+            : $driveFile->mime_type;
+
+        return response()->file(
+            Storage::disk($driveFile->disk)->path($driveFile->stored_path),
+            [
+                'Content-Type' => $mime,
+                'Content-Disposition' => 'inline; filename="'.$driveFile->safeDownloadName().'"',
+                'X-Content-Type-Options' => 'nosniff',
+            ]
+        );
+    }
+
+    public function updateFile(Request $request, DriveFile $driveFile, DriveAccessService $access): RedirectResponse
+    {
+        abort_unless($access->canModifyFile($request->user(), $driveFile), 403, 'You cannot rename this file.');
+
+        $request->merge([
+            'original_name' => trim(str_replace(['/', '\\'], '', (string) $request->input('original_name', ''))),
+        ]);
+
+        $validated = $request->validate([
+            'original_name' => ['required', 'string', 'max:240'],
+        ]);
+
+        $driveFile->update([
+            'original_name' => $validated['original_name'],
+        ]);
+
+        return back()->with('success', "Renamed file to \"{$driveFile->original_name}\".");
+    }
+
+    public function destroyFile(Request $request, DriveFile $driveFile, DriveAccessService $access): RedirectResponse
+    {
+        abort_unless($access->canModifyFile($request->user(), $driveFile), 403, 'You cannot delete this file.');
+
+        $name = $driveFile->original_name;
+        Storage::disk($driveFile->disk)->delete($driveFile->stored_path);
+        $driveFile->delete();
+
+        return back()->with('success', "Deleted \"{$name}\".");
+    }
+
+    private function maxUploadLabel(): string
+    {
+        $upload = $this->iniBytes((string) ini_get('upload_max_filesize'));
+        $post = $this->iniBytes((string) ini_get('post_max_size'));
+        $limit = min($upload > 0 ? $upload : PHP_INT_MAX, $post > 0 ? $post : PHP_INT_MAX, 100 * 1024 * 1024);
+
+        if ($limit === PHP_INT_MAX) {
+            return '100 MB';
+        }
+
+        $mb = round($limit / (1024 * 1024), 1);
+
+        return "{$mb} MB";
+    }
+
+    private function iniBytes(string $val): int
+    {
+        $trimmed = trim($val);
+        if ($trimmed === '') {
+            return 0;
+        }
+
+        $unit = strtolower($trimmed[strlen($trimmed) - 1]);
+        $num = (float) $trimmed;
+
+        return (int) match ($unit) {
+            'g' => $num * 1024 * 1024 * 1024,
+            'm' => $num * 1024 * 1024,
+            'k' => $num * 1024,
+            default => $num,
+        };
+    }
+}
+yushie@Samsung:/opt/lampp/htdocs/gog$ 
