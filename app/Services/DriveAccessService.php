@@ -34,20 +34,15 @@ class DriveAccessService
         $permissions = $this->userPermissions($user);
         $chain = $this->ancestorChain($folder); // root -> current folder
 
-        // Explicit permission on the folder itself overrides inheritance
-        if ($permissions->has($folder->id)) {
-            return (bool) $permissions->get($folder->id)->can_view;
-        }
-
-        // Check nearest explicit ancestor permission first
-        foreach (array_reverse(array_slice($chain, 0, -1)) as $ancestor) {
-            if ($permissions->has($ancestor->id)) {
-                return (bool) $permissions->get($ancestor->id)->can_view;
+        // Walk from the target folder up to root:
+        // - Explicit permission on a node overrides inheritance for it (and members descendants).
+        // - A restricted node with no explicit permission blocks access instead of inheriting
+        //   an ancestor's allow permission.
+        foreach (array_reverse($chain) as $node) {
+            if ($permissions->has($node->id)) {
+                return (bool) $permissions->get($node->id)->can_view;
             }
-        }
 
-        // Otherwise, folder and all ancestors must be visible to all members
-        foreach ($chain as $node) {
             if ($node->visibility !== 'members') {
                 return false;
             }

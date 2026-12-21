@@ -8,24 +8,34 @@ use App\Events\ChatConversationRead;
 use App\Events\ChatMessageDeleted;
 use App\Events\ChatMessageSent;
 use App\Events\ChatMessageUpdated;
+use App\Models\ChatAttachment;
 use App\Models\ChatConversation;
 use App\Models\ChatConversationParticipant;
 use App\Models\ChatMessage;
 use App\Models\User;
+use App\Services\HubStorageService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ChatController extends Controller
 {
     private const INITIAL_LIMIT = 50;
 
     private const PAGE_LIMIT = 40;
+
+    private const MAX_ATTACHMENTS_PER_MESSAGE = 5;
+
+    private const MAX_ATTACHMENT_KB = 102400; // 100 MB (capped by php.ini)
 
     public function index(Request $request): Response
     {
@@ -34,7 +44,7 @@ class ChatController extends Controller
 
         $globalLatest = ChatMessage::query()
             ->whereNull('conversation_id')
-            ->with('author:id,name')
+            ->with(['author:id,name', 'attachments'])
             ->orderByDesc('id')
             ->first();
 
@@ -53,6 +63,7 @@ class ChatController extends Controller
                 'participants:id,name,username',
                 'participants.roles:id,name',
                 'latestMessage.author:id,name',
+                'latestMessage.attachments',
             ])
             ->get()
             ->sortByDesc(fn (ChatConversation $conv) => $conv->last_message_at?->getTimestamp() ?? $conv->updated_at?->getTimestamp() ?? 0)
@@ -80,6 +91,7 @@ class ChatController extends Controller
                 'participants:id,name,username',
                 'participants.roles:id,name',
                 'latestMessage.author:id,name',
+                'latestMessage.attachments',
             ]);
             $unreadMap[$activeConversation->id] = 0;
         }
@@ -111,6 +123,8 @@ class ChatController extends Controller
             })
             ->values();
 
+        $maxUploadBytes = $this->effectiveMaxUploadBytes();
+
         return Inertia::render('Chat/Index', [
             'globalRoom' => $globalRoom,
             'conversations' => $conversations,
@@ -120,6 +134,9 @@ class ChatController extends Controller
             'initialMessages' => $initialMessages,
             'hasMoreMessages' => $hasMore,
             'canModerate' => $this->canModerate($user),
+            'maxUploadBytes' => $maxUploadBytes,
+            'maxUploadLabel' => $this->formatBytesLabel($maxUploadBytes),
+            'maxAttachmentsPerMessage' => self::MAX_ATTACHMENTS_PER_MESSAGE,
             'reverbConfigured' => config('broadcasting.default') === 'reverb'
                 && ! empty(config('broadcasting.connections.reverb.key')),
             'currentUser' => [
@@ -184,6 +201,7 @@ class ChatController extends Controller
             'participants:id,name,username',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
+            'latestMessage.attachments',
         ]);
 
         $unreadMap = $this->computeUnreadCounts($user, [$conversation->id]);
@@ -235,6 +253,7 @@ class ChatController extends Controller
             'participants:id,name,username',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
+            'latestMessage.attachments',
         ]);
 
         $unreadMap = $this->computeUnreadCounts($user, [$conversation->id]);
@@ -286,6 +305,7 @@ class ChatController extends Controller
             'participants:id,name,username',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
+            'latestMessage.attachments',
         ]);
 
         $otherIds = array_values(array_filter($participantIds, fn (int $id) => $id !== $user->id));
@@ -319,6 +339,7 @@ class ChatController extends Controller
             'participants:id,name,username',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
+            'latestMessage.attachments',
         ]);
 
         $participantIds = $conversation->participants->pluck('id')->map(fn ($id) => (int) $id)->all();
@@ -349,6 +370,7 @@ class ChatController extends Controller
             'participants:id,name,username',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
+            'latestMessage.attachments',
         ]);
 
         $participantIds = $conversation->participants->pluck('id')->map(fn ($id) => (int) $id)->all();
@@ -361,7 +383,7 @@ class ChatController extends Controller
         ]);
     }
 
-    public function leaveGroup(Request $request, ChatConversation $conversation): JsonResponse
+    public function leaveGroup(Request $request, ChatConversation $conversation, HubStorageService $storage): JsonResponse
     {
         $user = $request->user();
         $this->ensureParticipant($conversation, $user);
@@ -375,6 +397,14 @@ class ChatController extends Controller
             ->get();
 
         if ($remaining->isEmpty()) {
+            $attachments = ChatAttachment::query()
+                ->whereHas('message', fn ($q) => $q->where('conversation_id', $conversation->id))
+                ->get(['id', 'disk', 'storage_root', 'stored_path']);
+
+            foreach ($attachments as $attachment) {
+                $storage->delete($attachment);
+            }
+
             $conversation->delete();
         } else {
             if ((int) $conversation->created_by === (int) $user->id) {
@@ -411,14 +441,17 @@ class ChatController extends Controller
         ]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, HubStorageService $storage): JsonResponse
     {
         $user = $request->user();
 
+        $rawConversationId = $request->input('conversation_id');
+        $rawReplyToId = $request->input('reply_to_id');
+
         $request->merge([
             'body' => trim((string) $request->input('body', '')),
-            'reply_to_id' => $request->input('reply_to_id') ?: null,
-            'conversation_id' => $request->input('conversation_id') ?: null,
+            'reply_to_id' => ($rawReplyToId === null || $rawReplyToId === '' || $rawReplyToId === 'null') ? null : $rawReplyToId,
+            'conversation_id' => ($rawConversationId === null || $rawConversationId === '' || $rawConversationId === 'null') ? null : $rawConversationId,
         ]);
 
         $conversation = null;
@@ -439,32 +472,86 @@ class ChatController extends Controller
         });
 
         $validated = $request->validate([
-            'body' => ['required', 'string', 'max:2000'],
+            'body' => ['nullable', 'string', 'max:2000'],
             'reply_to_id' => ['nullable', 'integer', $replyRule],
+            'attachments' => ['nullable', 'array', 'max:'.self::MAX_ATTACHMENTS_PER_MESSAGE],
+            'attachments.*' => ['required', 'file', 'max:'.self::MAX_ATTACHMENT_KB],
         ]);
 
-        $message = ChatMessage::create([
-            'conversation_id' => $conversation?->id,
-            'user_id' => $user->id,
-            'reply_to_id' => $validated['reply_to_id'],
-            'body' => $validated['body'],
-        ]);
+        $body = (string) ($validated['body'] ?? '');
+        $uploadedFiles = $validated['attachments'] ?? [];
 
-        $recipientIds = null;
-        if ($conversation) {
-            $conversation->update(['last_message_at' => $message->created_at ?? now()]);
-            ChatConversationParticipant::query()
-                ->where('conversation_id', $conversation->id)
-                ->where('user_id', $user->id)
-                ->update(['last_read_message_id' => $message->id]);
-            $recipientIds = $this->participantIds($conversation);
+        if ($body === '' && count($uploadedFiles) === 0) {
+            return response()->json([
+                'message' => 'Write a message or attach at least one file.',
+            ], 422);
         }
+
+        $storedItems = [];
+
+        try {
+            $message = DB::transaction(function () use ($user, $conversation, $validated, $body, $uploadedFiles, $storage, &$storedItems) {
+                $created = ChatMessage::create([
+                    'conversation_id' => $conversation?->id,
+                    'user_id' => $user->id,
+                    'reply_to_id' => $validated['reply_to_id'] ?? null,
+                    'body' => $body,
+                ]);
+
+                foreach ($uploadedFiles as $uploaded) {
+                    $originalName = Str::limit(basename($uploaded->getClientOriginalName()), 240, '');
+                    $extension = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', (string) $uploaded->getClientOriginalExtension()));
+                    $storedFilename = (string) Str::uuid().($extension !== '' ? ".{$extension}" : '');
+
+                    $stored = $storage->store('chat', $uploaded, $storedFilename);
+                    if ($stored === false) {
+                        throw new \RuntimeException("Failed to store \"{$originalName}\".");
+                    }
+
+                    $storedItems[] = $stored;
+
+                    ChatAttachment::create([
+                        'chat_message_id' => $created->id,
+                        'uploaded_by' => $user->id,
+                        'original_name' => $originalName !== '' ? $originalName : $storedFilename,
+                        'stored_path' => $stored['stored_path'],
+                        'disk' => 'local',
+                        'storage_root' => $stored['storage_root'],
+                        'mime_type' => Str::limit((string) ($uploaded->getMimeType() ?: 'application/octet-stream'), 150, ''),
+                        'size' => (int) ($uploaded->getSize() ?: 0),
+                    ]);
+                }
+
+                if ($conversation) {
+                    $conversation->update(['last_message_at' => $created->created_at ?? now()]);
+                    ChatConversationParticipant::query()
+                        ->where('conversation_id', $conversation->id)
+                        ->where('user_id', $user->id)
+                        ->update(['last_read_message_id' => $created->id]);
+                }
+
+                return $created;
+            });
+        } catch (\Throwable $e) {
+            foreach ($storedItems as $item) {
+                $storage->deleteStored($item['storage_root'], $item['stored_path']);
+            }
+            report($e);
+
+            return response()->json([
+                'message' => 'Could not save message attachments. Please try again.',
+            ], 500);
+        }
+
+        $recipientIds = $conversation ? $this->participantIds($conversation) : null;
 
         $message->load([
             'author:id,name',
             'author.roles:id,name',
             'replyTo:id,user_id,body',
             'replyTo.author:id,name',
+            'replyTo.attachments',
+            'attachments',
         ]);
 
         $payload = $this->serializeMessage($message);
@@ -498,12 +585,13 @@ class ChatController extends Controller
             'body' => trim((string) $request->input('body', '')),
         ]);
 
+        $hasAttachments = $chatMessage->attachments()->exists();
         $validated = $request->validate([
-            'body' => ['required', 'string', 'max:2000'],
+            'body' => [$hasAttachments ? 'nullable' : 'required', 'string', 'max:2000'],
         ]);
 
         $chatMessage->update([
-            'body' => $validated['body'],
+            'body' => (string) ($validated['body'] ?? ''),
             'edited_at' => now(),
         ]);
 
@@ -512,6 +600,8 @@ class ChatController extends Controller
             'author.roles:id,name',
             'replyTo:id,user_id,body',
             'replyTo.author:id,name',
+            'replyTo.attachments',
+            'attachments',
         ]);
 
         $payload = $this->serializeMessage($chatMessage);
@@ -523,7 +613,7 @@ class ChatController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, ChatMessage $chatMessage): JsonResponse
+    public function destroy(Request $request, ChatMessage $chatMessage, HubStorageService $storage): JsonResponse
     {
         $user = $request->user();
         $isOwner = $chatMessage->user_id !== null && (int) $chatMessage->user_id === (int) $user->id;
@@ -551,6 +641,11 @@ class ChatController extends Controller
             );
         }
 
+        $attachments = $chatMessage->attachments()->get(['id', 'disk', 'storage_root', 'stored_path']);
+        foreach ($attachments as $attachment) {
+            $storage->delete($attachment);
+        }
+
         $messageId = $chatMessage->id;
         $chatMessage->delete();
 
@@ -572,6 +667,51 @@ class ChatController extends Controller
             'conversation_id' => $conversationId,
             'broadcasted' => $broadcasted,
         ]);
+    }
+
+    public function downloadAttachment(Request $request, ChatAttachment $attachment, HubStorageService $storage): StreamedResponse
+    {
+        $this->authorizeAttachmentAccess($attachment, $request->user());
+        $disk = $storage->diskForRecord($attachment);
+        abort_unless($disk->exists($attachment->stored_path), 404, 'File missing from private storage.');
+
+        return $disk->download(
+            $attachment->stored_path,
+            $attachment->safeDownloadName(),
+            ['X-Content-Type-Options' => 'nosniff']
+        );
+    }
+
+    public function previewAttachment(Request $request, ChatAttachment $attachment, HubStorageService $storage): BinaryFileResponse
+    {
+        $this->authorizeAttachmentAccess($attachment, $request->user());
+        abort_unless($attachment->previewKind() !== null, 415, 'Preview is disabled for this file type. Please download it instead.');
+        $disk = $storage->diskForRecord($attachment);
+        abort_unless($disk->exists($attachment->stored_path), 404, 'File missing from private storage.');
+
+        $mime = str_starts_with(strtolower($attachment->mime_type), 'text/plain')
+            ? 'text/plain; charset=UTF-8'
+            : $attachment->mime_type;
+
+        return response()->file(
+            $disk->path($attachment->stored_path),
+            [
+                'Content-Type' => $mime,
+                'Content-Disposition' => 'inline; filename="'.$attachment->safeDownloadName().'"',
+                'X-Content-Type-Options' => 'nosniff',
+            ]
+        );
+    }
+
+    private function authorizeAttachmentAccess(ChatAttachment $attachment, User $user): void
+    {
+        $message = $attachment->message;
+        abort_unless($message !== null, 404, 'Attachment not found.');
+
+        if ($message->conversation_id !== null) {
+            $conversation = ChatConversation::findOrFail($message->conversation_id);
+            $this->ensureParticipant($conversation, $user);
+        }
     }
 
     private function ensureParticipant(ChatConversation $conversation, User $user): void
@@ -682,6 +822,8 @@ class ChatController extends Controller
                 'author.roles:id,name',
                 'replyTo:id,user_id,body',
                 'replyTo.author:id,name',
+                'replyTo.attachments',
+                'attachments',
             ]);
 
         if ($conversationId === null) {
@@ -719,6 +861,28 @@ class ChatController extends Controller
     }
 
     /**
+     * @param  Collection<int, ChatAttachment>  $attachments
+     */
+    private function summarizeAttachments(Collection $attachments): string
+    {
+        $count = $attachments->count();
+        if ($count === 0) {
+            return '';
+        }
+
+        $allImages = $attachments->every(fn (ChatAttachment $att) => $att->previewKind() === 'image');
+        if ($allImages) {
+            return $count === 1 ? 'Sent a photo' : "Sent {$count} photos";
+        }
+
+        if ($count === 1) {
+            return 'Sent '.Str::limit($attachments->first()->original_name, 50);
+        }
+
+        return "Sent {$count} files";
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     private function serializeSummaryMessage(?ChatMessage $message): ?array
@@ -727,11 +891,16 @@ class ChatController extends Controller
             return null;
         }
 
+        $text = trim(preg_replace('/\s+/', ' ', (string) $message->body) ?? '');
+        $excerpt = $text !== ''
+            ? Str::limit($text, 80)
+            : $this->summarizeAttachments($message->attachments);
+
         return [
             'id' => $message->id,
             'user_id' => $message->user_id,
             'author_name' => $message->author?->name ?? 'Deleted User',
-            'body_excerpt' => Str::limit(preg_replace('/\s+/', ' ', $message->body) ?? '', 80),
+            'body_excerpt' => $excerpt !== '' ? $excerpt : 'Attachment',
             'created_at_iso' => $message->created_at?->toIso8601String(),
         ];
     }
@@ -772,7 +941,7 @@ class ChatController extends Controller
                 : ($conversation->name ?: 'Group Chat'),
             'subtitle' => $isDirect
                 ? (isset($other['username']) ? "@{$other['username']}" : 'Direct message')
-                : ($participants->count() . ' ' . ($participants->count() === 1 ? 'member' : 'members')),
+                : ($participants->count().' '.($participants->count() === 1 ? 'member' : 'members')),
             'avatar_name' => $isDirect
                 ? ($other['name'] ?? '?')
                 : ($conversation->name ?: 'GC'),
@@ -795,9 +964,38 @@ class ChatController extends Controller
     /**
      * @return array<string, mixed>
      */
+    private function serializeAttachment(ChatAttachment $attachment): array
+    {
+        $previewKind = $attachment->previewKind();
+
+        return [
+            'id' => $attachment->id,
+            'original_name' => $attachment->original_name,
+            'extension' => $attachment->extension(),
+            'mime_type' => $attachment->mime_type,
+            'size' => $attachment->size,
+            'size_human' => $attachment->humanSize(),
+            'can_preview' => $previewKind !== null,
+            'preview_kind' => $previewKind,
+            'download_url' => route('chat.attachments.download', $attachment, false),
+            'preview_url' => $previewKind !== null ? route('chat.attachments.preview', $attachment, false) : null,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     private function serializeMessage(ChatMessage $message): array
     {
         $authorRole = $message->author?->roles->first()?->name;
+        $replyExcerpt = '';
+
+        if ($message->replyTo) {
+            $replyText = trim(preg_replace('/\s+/', ' ', (string) $message->replyTo->body) ?? '');
+            $replyExcerpt = $replyText !== ''
+                ? Str::limit($replyText, 90)
+                : $this->summarizeAttachments($message->replyTo->attachments);
+        }
 
         return [
             'id' => $message->id,
@@ -807,16 +1005,58 @@ class ChatController extends Controller
             'author_role' => $authorRole,
             'author_role_label' => $authorRole ? (UserRole::tryFrom($authorRole)?->label() ?? 'Member') : null,
             'body' => $message->body,
+            'attachments' => $message->attachments
+                ->map(fn (ChatAttachment $att) => $this->serializeAttachment($att))
+                ->values()
+                ->all(),
             'is_edited' => $message->edited_at !== null,
             'reply_to_id' => $message->reply_to_id,
             'reply_to' => $message->replyTo ? [
                 'id' => $message->replyTo->id,
                 'author_name' => $message->replyTo->author?->name ?? 'Deleted User',
-                'excerpt' => Str::limit(preg_replace('/\s+/', ' ', $message->replyTo->body) ?? '', 90),
+                'excerpt' => $replyExcerpt !== '' ? $replyExcerpt : 'Attachment',
             ] : null,
             'created_at_iso' => $message->created_at?->toIso8601String(),
             'edited_at_iso' => $message->edited_at?->toIso8601String(),
         ];
+    }
+
+    private function effectiveMaxUploadBytes(): int
+    {
+        $upload = $this->iniBytes((string) ini_get('upload_max_filesize'));
+        $post = $this->iniBytes((string) ini_get('post_max_size'));
+        $appCap = self::MAX_ATTACHMENT_KB * 1024;
+
+        return min(
+            $upload > 0 ? $upload : $appCap,
+            $post > 0 ? $post : $appCap,
+            $appCap
+        );
+    }
+
+    private function formatBytesLabel(int $bytes): string
+    {
+        $mb = round($bytes / (1024 * 1024), 1);
+
+        return "{$mb} MB";
+    }
+
+    private function iniBytes(string $val): int
+    {
+        $trimmed = trim($val);
+        if ($trimmed === '') {
+            return 0;
+        }
+
+        $unit = strtolower($trimmed[strlen($trimmed) - 1]);
+        $num = (float) $trimmed;
+
+        return (int) match ($unit) {
+            'g' => $num * 1024 * 1024 * 1024,
+            'm' => $num * 1024 * 1024,
+            'k' => $num * 1024,
+            default => $num,
+        };
     }
 
     private function broadcastSafe(object $event): bool

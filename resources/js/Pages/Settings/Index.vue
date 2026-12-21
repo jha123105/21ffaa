@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
@@ -12,6 +12,7 @@ const props = defineProps({
     sessions: Array,
     profile: Object,
     hubSettings: Object,
+    storageSettings: Object,
     systemInfo: Object,
 });
 
@@ -35,6 +36,28 @@ const hubForm = useForm({
     chat_topic: props.hubSettings?.chat_topic ?? '',
 });
 
+const storageForm = useForm({
+    storage_root: props.storageSettings?.current_root ?? '',
+    move_existing: false,
+});
+
+const resettingStorage = ref(false);
+const movingStorageFiles = ref(false);
+
+watch(
+    () => props.storageSettings?.current_root,
+    (newRoot) => {
+        if (typeof newRoot === 'string') {
+            storageForm.storage_root = newRoot;
+        }
+    }
+);
+
+const storageTargetPreview = computed(() => {
+    const trimmed = String(storageForm.storage_root ?? '').trim().replace(/\/+$/, '');
+    return trimmed || (props.storageSettings?.default_root ?? '');
+});
+
 const saveProfile = () => {
     profileForm.patch('/settings/profile', { preserveScroll: true });
 };
@@ -49,6 +72,79 @@ const savePassword = () => {
 
 const saveHub = () => {
     hubForm.put('/settings/hub', { preserveScroll: true });
+};
+
+const saveStorage = () => {
+    if (
+        storageForm.move_existing &&
+        storageTargetPreview.value !== props.storageSettings?.current_root &&
+        !confirm(
+            `Save storage directory as "${storageTargetPreview.value}" and move existing files into it?`
+        )
+    ) {
+        return;
+    }
+
+    storageForm.put('/settings/storage', {
+        preserveScroll: true,
+        onSuccess: () => {
+            storageForm.move_existing = false;
+            if (typeof props.storageSettings?.current_root === 'string') {
+                storageForm.storage_root = props.storageSettings.current_root;
+            }
+        },
+    });
+};
+
+const resetStorageToDefault = () => {
+    if (!props.storageSettings?.default_root) return;
+    if (
+        !confirm(
+            `Reset storage directory to default (${props.storageSettings.default_root})? Existing files stay readable from their current location.`
+        )
+    ) {
+        return;
+    }
+
+    resettingStorage.value = true;
+    router.put(
+        '/settings/storage',
+        { storage_root: '', move_existing: false },
+        {
+            preserveScroll: true,
+            onSuccess: () => {
+                storageForm.move_existing = false;
+                if (typeof props.storageSettings?.default_root === 'string') {
+                    storageForm.storage_root = props.storageSettings.default_root;
+                }
+            },
+            onFinish: () => {
+                resettingStorage.value = false;
+            },
+        }
+    );
+};
+
+const moveExistingFiles = () => {
+    const count = props.storageSettings?.files_outside_current ?? 0;
+    const dest = props.storageSettings?.current_root ?? '';
+    if (!count || !dest) return;
+
+    if (!confirm(`Move ${count} file(s) from their previous directory into "${dest}"?`)) {
+        return;
+    }
+
+    movingStorageFiles.value = true;
+    router.post(
+        '/settings/storage/move',
+        {},
+        {
+            preserveScroll: true,
+            onFinish: () => {
+                movingStorageFiles.value = false;
+            },
+        }
+    );
 };
 
 const revokeSession = (session) => {
@@ -371,6 +467,137 @@ const tabs = [
                                 </Link>
                             </div>
                         </form>
+                    </section>
+
+                    <!-- Storage Directory Card -->
+                    <section v-if="storageSettings" class="overflow-hidden rounded-md border border-line bg-surface">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-inset px-4 py-2.5">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h2 class="text-base font-semibold text-ink">Storage directory</h2>
+                                <span
+                                    class="rounded-full border px-2 py-0.5 text-xs font-semibold leading-none"
+                                    :class="
+                                        storageSettings.is_custom
+                                            ? 'border-link/40 bg-link/10 text-link'
+                                            : 'border-line bg-surface text-ink-muted'
+                                    "
+                                >
+                                    {{ storageSettings.is_custom ? 'Custom' : 'Default' }}
+                                </span>
+                            </div>
+                            <span
+                                class="rounded-full border px-2 py-0.5 text-xs font-semibold leading-none"
+                                :class="
+                                    storageSettings.is_writable
+                                        ? 'border-accent-line bg-accent-soft text-accent-ink'
+                                        : 'border-danger-line bg-danger-soft text-danger'
+                                "
+                            >
+                                {{ storageSettings.is_writable ? 'Writable' : 'Not writable' }}
+                            </span>
+                        </div>
+
+                        <div class="space-y-4 p-4">
+                            <!-- Current Status Summary -->
+                            <div class="grid max-w-2xl grid-cols-1 gap-3 rounded-md border border-line bg-canvas-inset/60 p-3 text-xs sm:grid-cols-2">
+                                <div class="min-w-0 sm:col-span-2">
+                                    <p class="font-semibold uppercase tracking-wide text-ink-subtle">Active subfolders</p>
+                                    <p class="mt-1 break-all font-mono text-ink-muted">Drive: {{ storageSettings.drive_dir }}</p>
+                                    <p class="mt-0.5 break-all font-mono text-ink-muted">Chat: {{ storageSettings.chat_dir }}</p>
+                                </div>
+                                <div>
+                                    <p class="font-semibold uppercase tracking-wide text-ink-subtle">Disk space</p>
+                                    <p class="mt-1 font-mono text-ink">
+                                        <template v-if="storageSettings.free_space_human && storageSettings.total_space_human">
+                                            {{ storageSettings.free_space_human }} free / {{ storageSettings.total_space_human }}
+                                        </template>
+                                        <template v-else-if="storageSettings.free_space_human">
+                                            {{ storageSettings.free_space_human }} free
+                                        </template>
+                                        <template v-else>Unavailable</template>
+                                    </p>
+                                </div>
+                                <div>
+                                    <p class="font-semibold uppercase tracking-wide text-ink-subtle">Tracked files</p>
+                                    <p class="mt-1 text-ink">
+                                        {{ storageSettings.drive_files_count }} Drive &middot; {{ storageSettings.chat_attachments_count }} Chat
+                                    </p>
+                                </div>
+                            </div>
+
+                            <!-- Existing files notice -->
+                            <div
+                                v-if="storageSettings.files_outside_current > 0"
+                                class="flex max-w-2xl flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300"
+                            >
+                                <span>
+                                    <strong>{{ storageSettings.files_outside_current }}</strong> existing file(s) are still stored in a previous directory (they remain readable).
+                                </span>
+                                <button
+                                    type="button"
+                                    :disabled="movingStorageFiles || storageForm.processing"
+                                    @click="moveExistingFiles"
+                                    class="shrink-0 rounded-md border border-amber-300 bg-white px-2.5 py-1 font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60 dark:border-amber-700 dark:bg-amber-900/50 dark:text-amber-100 dark:hover:bg-amber-900"
+                                >
+                                    {{ movingStorageFiles ? 'Moving…' : `Move ${storageSettings.files_outside_current} file(s) here` }}
+                                </button>
+                            </div>
+
+                            <form @submit.prevent="saveStorage" class="max-w-2xl space-y-3.5">
+                                <div>
+                                    <label class="block text-sm font-semibold text-ink">Base storage directory</label>
+                                    <input
+                                        v-model="storageForm.storage_root"
+                                        type="text"
+                                        maxlength="450"
+                                        :placeholder="storageSettings.default_root"
+                                        class="mt-1 block w-full rounded-md border border-line bg-canvas px-3 py-1.5 font-mono text-base text-ink outline-none placeholder:text-ink-subtle/70 focus:border-link focus:ring-2 focus:ring-link/25 sm:text-sm"
+                                    />
+                                    <p v-if="storageForm.errors.storage_root" class="mt-1 text-xs text-danger">
+                                        {{ storageForm.errors.storage_root }}
+                                    </p>
+                                    <p class="mt-1 text-xs text-ink-subtle">
+                                        Absolute Linux path outside <code>public/</code> and system directories (e.g. <code>/mnt/storage/gog-files</code>). Subfolders <code>/drive</code> and <code>/chat</code> are created and write-tested automatically.
+                                    </p>
+                                    <p class="mt-1 break-all font-mono text-xs text-ink-subtle">
+                                        Default: {{ storageSettings.default_root }}
+                                    </p>
+                                </div>
+
+                                <label class="flex cursor-pointer items-start gap-2 text-sm text-ink">
+                                    <input
+                                        v-model="storageForm.move_existing"
+                                        type="checkbox"
+                                        class="mt-0.5 rounded border-line text-accent focus:ring-accent"
+                                    />
+                                    <span>
+                                        Move existing Drive files and Chat attachments to this directory
+                                        <span class="block text-xs text-ink-subtle">
+                                            If unchecked, older files stay readable from their original folder and only new uploads use the new path.
+                                        </span>
+                                    </span>
+                                </label>
+
+                                <div class="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                                    <button
+                                        type="submit"
+                                        :disabled="storageForm.processing || resettingStorage || movingStorageFiles"
+                                        class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60"
+                                    >
+                                        {{ storageForm.processing ? 'Saving…' : 'Save directory' }}
+                                    </button>
+                                    <button
+                                        v-if="storageSettings.is_custom"
+                                        type="button"
+                                        :disabled="storageForm.processing || resettingStorage || movingStorageFiles"
+                                        @click="resetStorageToDefault"
+                                        class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-sm font-medium text-ink hover:bg-btn-hover disabled:opacity-60"
+                                    >
+                                        {{ resettingStorage ? 'Resetting…' : 'Reset to default' }}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
                     </section>
 
                     <section class="overflow-hidden rounded-md border border-line bg-surface">

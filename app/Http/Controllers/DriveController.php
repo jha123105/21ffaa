@@ -8,6 +8,7 @@ use App\Models\Folder;
 use App\Models\FolderPermission;
 use App\Models\User;
 use App\Services\DriveAccessService;
+use App\Services\HubStorageService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -225,7 +226,7 @@ class DriveController extends Controller
         return back()->with('success', "Updated folder \"{$folder->name}\".");
     }
 
-    public function destroyFolder(Request $request, Folder $folder, DriveAccessService $access): RedirectResponse
+    public function destroyFolder(Request $request, Folder $folder, DriveAccessService $access, HubStorageService $storage): RedirectResponse
     {
         abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can delete folders.');
 
@@ -234,10 +235,10 @@ class DriveController extends Controller
 
         // Clean up physical private files across the entire folder subtree first
         $subtreeIds = $access->subtreeFolderIds($folder->id);
-        $files = DriveFile::query()->whereIn('folder_id', $subtreeIds)->get(['id', 'disk', 'stored_path']);
+        $files = DriveFile::query()->whereIn('folder_id', $subtreeIds)->get(['id', 'disk', 'storage_root', 'stored_path']);
 
         foreach ($files as $file) {
-            Storage::disk($file->disk)->delete($file->stored_path);
+            $storage->delete($file);
         }
 
         $folder->delete();
@@ -297,7 +298,7 @@ class DriveController extends Controller
         return back()->with('success', 'Removed folder access override.');
     }
 
-    public function storeFiles(Request $request, DriveAccessService $access): RedirectResponse
+    public function storeFiles(Request $request, DriveAccessService $access, HubStorageService $storage): RedirectResponse
     {
         $folderId = $request->input('folder_id') ?: null;
         $folder = $folderId !== null ? Folder::query()->findOrFail((int) $folderId) : null;
@@ -317,17 +318,18 @@ class DriveController extends Controller
             $extension = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', (string) $uploaded->getClientOriginalExtension()));
             $storedFilename = (string) Str::uuid().($extension !== '' ? ".{$extension}" : '');
 
-            $storedPath = Storage::disk('local')->putFileAs('drive', $uploaded, $storedFilename);
+            $stored = $storage->store('drive', $uploaded, $storedFilename);
 
-            if ($storedPath === false) {
+            if ($stored === false) {
                 return back()->with('error', "Failed to store \"{$originalName}\" on disk.");
             }
 
             DriveFile::create([
                 'folder_id' => $folder?->id,
                 'original_name' => $originalName !== '' ? $originalName : $storedFilename,
-                'stored_path' => $storedPath,
+                'stored_path' => $stored['stored_path'],
                 'disk' => 'local',
+                'storage_root' => $stored['storage_root'],
                 'mime_type' => Str::limit((string) ($uploaded->getMimeType() ?: 'application/octet-stream'), 150, ''),
                 'size' => (int) ($uploaded->getSize() ?: 0),
                 'uploaded_by' => $request->user()->id,
@@ -339,30 +341,32 @@ class DriveController extends Controller
         return back()->with('success', "Uploaded {$count} file(s) securely.");
     }
 
-    public function download(Request $request, DriveFile $driveFile, DriveAccessService $access): StreamedResponse
+    public function download(Request $request, DriveFile $driveFile, DriveAccessService $access, HubStorageService $storage): StreamedResponse
     {
         abort_unless($access->canViewFile($request->user(), $driveFile), 403, 'You do not have permission to download this file.');
-        abort_unless(Storage::disk($driveFile->disk)->exists($driveFile->stored_path), 404, 'File missing from private storage.');
+        $disk = $storage->diskForRecord($driveFile);
+        abort_unless($disk->exists($driveFile->stored_path), 404, 'File missing from private storage.');
 
-        return Storage::disk($driveFile->disk)->download(
+        return $disk->download(
             $driveFile->stored_path,
             $driveFile->safeDownloadName(),
             ['X-Content-Type-Options' => 'nosniff']
         );
     }
 
-    public function preview(Request $request, DriveFile $driveFile, DriveAccessService $access): BinaryFileResponse
+    public function preview(Request $request, DriveFile $driveFile, DriveAccessService $access, HubStorageService $storage): BinaryFileResponse
     {
         abort_unless($access->canViewFile($request->user(), $driveFile), 403, 'You do not have permission to preview this file.');
         abort_unless($driveFile->previewKind() !== null, 415, 'Preview is disabled for this file type. Please download it instead.');
-        abort_unless(Storage::disk($driveFile->disk)->exists($driveFile->stored_path), 404, 'File missing from private storage.');
+        $disk = $storage->diskForRecord($driveFile);
+        abort_unless($disk->exists($driveFile->stored_path), 404, 'File missing from private storage.');
 
         $mime = str_starts_with(strtolower($driveFile->mime_type), 'text/plain')
             ? 'text/plain; charset=UTF-8'
             : $driveFile->mime_type;
 
         return response()->file(
-            Storage::disk($driveFile->disk)->path($driveFile->stored_path),
+            $disk->path($driveFile->stored_path),
             [
                 'Content-Type' => $mime,
                 'Content-Disposition' => 'inline; filename="'.$driveFile->safeDownloadName().'"',
@@ -390,12 +394,12 @@ class DriveController extends Controller
         return back()->with('success', "Renamed file to \"{$driveFile->original_name}\".");
     }
 
-    public function destroyFile(Request $request, DriveFile $driveFile, DriveAccessService $access): RedirectResponse
+    public function destroyFile(Request $request, DriveFile $driveFile, DriveAccessService $access, HubStorageService $storage): RedirectResponse
     {
         abort_unless($access->canModifyFile($request->user(), $driveFile), 403, 'You cannot delete this file.');
 
         $name = $driveFile->original_name;
-        Storage::disk($driveFile->disk)->delete($driveFile->stored_path);
+        $storage->delete($driveFile);
         $driveFile->delete();
 
         return back()->with('success', "Deleted \"{$name}\".");

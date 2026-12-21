@@ -43,6 +43,12 @@ Route::middleware('auth')->group(function () {
         Route::put('/hub', [SettingsController::class, 'updateHub'])
             ->middleware('role:super-admin')
             ->name('hub.update');
+        Route::put('/storage', [SettingsController::class, 'updateStorageDirectory'])
+            ->middleware('role:super-admin')
+            ->name('storage.update');
+        Route::post('/storage/move', [SettingsController::class, 'moveStorageFiles'])
+            ->middleware('role:super-admin')
+            ->name('storage.move');
     });
 
     Route::get('/dashboard', function (Request $request, \App\Services\DriveAccessService $access) {
@@ -155,6 +161,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/conversations/{conversation}/leave', [ChatController::class, 'leaveGroup'])->name('conversations.leave');
         Route::get('/conversations/{conversation}/messages', [ChatController::class, 'conversationMessages'])->name('conversations.messages');
         Route::post('/conversations/{conversation}/read', [ChatController::class, 'markRead'])->name('conversations.read');
+        Route::get('/attachments/{attachment}/download', [ChatController::class, 'downloadAttachment'])->name('attachments.download');
+        Route::get('/attachments/{attachment}/preview', [ChatController::class, 'previewAttachment'])->name('attachments.preview');
     });
 
     Route::middleware('role:super-admin|admin')

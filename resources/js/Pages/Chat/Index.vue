@@ -15,6 +15,9 @@ const props = defineProps({
     initialMessages: Array,
     hasMoreMessages: Boolean,
     canModerate: Boolean,
+    maxUploadBytes: { type: Number, default: 2 * 1024 * 1024 },
+    maxUploadLabel: { type: String, default: '2 MB' },
+    maxAttachmentsPerMessage: { type: Number, default: 5 },
     reverbConfigured: Boolean,
     currentUser: Object,
 });
@@ -54,8 +57,13 @@ const actionError = ref('');
 
 const draft = ref('');
 const draftsByKey = ref({});
+const pendingByKey = ref({});
+const uploadProgress = ref(null);
+const isDraggingFile = ref(false);
 const sending = ref(false);
 const replyingTo = ref(null);
+
+const previewAttachment = ref(null);
 
 const editingMessageId = ref(null);
 const editBody = ref('');
@@ -64,6 +72,7 @@ const savingEdit = ref(false);
 const typingByRoom = ref({});
 let typingCleanupTimer = null;
 let lastWhisperAt = 0;
+let pendingIdCounter = 0;
 
 // New Message / Group Modal
 const showNewModal = ref(false);
@@ -81,6 +90,7 @@ const addingMember = ref(false);
 
 const scrollEl = ref(null);
 const composerEl = ref(null);
+const fileInputEl = ref(null);
 
 let echo = null;
 let globalChannel = null;
@@ -88,12 +98,24 @@ let userInboxChannel = null;
 let activeConvChannel = null;
 let activeConvChannelId = null;
 let onConnectionChange = null;
+let hasConnectedOnce = false;
 
 const isDesktopViewport = () =>
     typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches;
 
+const isTabVisible = () =>
+    typeof document === 'undefined' || document.visibilityState === 'visible';
+
 const isActivelyViewing = (key) =>
-    activeKey.value === String(key) && (isDesktopViewport() || mobilePane.value === 'thread');
+    activeKey.value === String(key) &&
+    isTabVisible() &&
+    (isDesktopViewport() || mobilePane.value === 'thread');
+
+const pendingFiles = computed(() => pendingByKey.value[activeKey.value] ?? []);
+
+const canSendComposer = computed(() =>
+    !sending.value && (draft.value.trim().length > 0 || pendingFiles.value.length > 0)
+);
 
 const statusPill = computed(() => {
     if (connectionState.value === 'connected') {
@@ -131,7 +153,9 @@ const totalUnreadCount = computed(() =>
 );
 
 const otherUnreadCount = computed(() => {
-    const activeConvUnread = activeConversation.value ? Number(activeConversation.value.unread_count || 0) : globalUnreadCount.value;
+    const activeConvUnread = activeConversation.value
+        ? Number(activeConversation.value.unread_count || 0)
+        : globalUnreadCount.value;
     return Math.max(0, totalUnreadCount.value - activeConvUnread);
 });
 
@@ -214,7 +238,7 @@ const typingText = computed(() => {
 
 const lastMyMessageId = computed(() => {
     for (let i = messages.value.length - 1; i >= 0; i--) {
-        if (messages.value[i].user_id === props.currentUser.id) {
+        if (Number(messages.value[i].user_id) === Number(props.currentUser.id)) {
             return messages.value[i].id;
         }
     }
@@ -240,6 +264,13 @@ const activeGroupOnlineCount = computed(() => {
         onlineUserIds.value.has(Number(p.id))
     ).length;
 });
+
+const formatBytes = (bytes) => {
+    if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+    const kb = bytes / 1024;
+    if (kb < 1024) return `${kb.toFixed(1)} KB`;
+    return `${(kb / 1024).toFixed(1)} MB`;
+};
 
 const formatTime = (iso) => {
     if (!iso) return '';
@@ -269,9 +300,39 @@ const formatDateDivider = (date) => {
     return date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 };
 
-const makeExcerpt = (body) => {
-    const compact = String(body ?? '').replace(/\s+/g, ' ').trim();
-    return compact.length > 80 ? `${compact.slice(0, 77)}…` : compact;
+const attachmentBadgeClass = (att) => {
+    const kind = att.preview_kind;
+    if (kind === 'image') return 'border-accent-line bg-accent-soft text-accent-ink';
+    if (kind === 'pdf') return 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/50 dark:text-rose-300';
+    if (kind === 'video') return 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-300';
+    if (kind === 'audio') return 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300';
+    if (kind === 'text') return 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/50 dark:text-sky-300';
+    return 'border-line bg-canvas-inset text-ink-muted';
+};
+
+const imageAttachments = (msg) =>
+    (msg.attachments ?? []).filter((a) => a.preview_kind === 'image' && a.preview_url);
+
+const nonImageAttachments = (msg) =>
+    (msg.attachments ?? []).filter((a) => !(a.preview_kind === 'image' && a.preview_url));
+
+const summarizeMessageAttachments = (attachments = []) => {
+    if (!attachments.length) return '';
+    const allImages = attachments.every((a) => a.preview_kind === 'image');
+    if (allImages) return attachments.length === 1 ? 'Sent a photo' : `Sent ${attachments.length} photos`;
+    if (attachments.length === 1) return `Sent ${attachments[0].original_name}`;
+    return `Sent ${attachments.length} files`;
+};
+
+const makeExcerpt = (msg) => {
+    const compact = String(msg?.body ?? '').replace(/\s+/g, ' ').trim();
+    if (compact) return compact.length > 80 ? `${compact.slice(0, 77)}…` : compact;
+    return summarizeMessageAttachments(msg?.attachments ?? []) || 'Attachment';
+};
+
+const replyPreviewText = (msg) => {
+    const compact = String(msg?.body ?? '').replace(/\s+/g, ' ').trim();
+    return compact || summarizeMessageAttachments(msg?.attachments ?? []) || 'Attachment';
 };
 
 const previewLine = (summary) => {
@@ -366,11 +427,8 @@ const removeMessageById = (id) => {
 const upsertConversation = (incoming) => {
     if (!incoming || !incoming.id) return;
     const idx = conversationList.value.findIndex((c) => Number(c.id) === Number(incoming.id));
-    if (idx === -1) {
-        conversationList.value.push(incoming);
-    } else {
-        conversationList.value[idx] = incoming;
-    }
+    if (idx === -1) conversationList.value.push(incoming);
+    else conversationList.value[idx] = incoming;
 };
 
 const updateRoomSummaryFromMessage = (msg, incrementUnreadIfInactive = false) => {
@@ -378,7 +436,7 @@ const updateRoomSummaryFromMessage = (msg, incrementUnreadIfInactive = false) =>
         id: msg.id,
         user_id: msg.user_id,
         author_name: msg.author_name,
-        body_excerpt: makeExcerpt(msg.body),
+        body_excerpt: makeExcerpt(msg),
         created_at_iso: msg.created_at_iso,
     };
 
@@ -454,6 +512,108 @@ const autoResizeComposer = () => {
     el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
 };
 
+// Staged attachment helpers
+const addPendingFiles = (fileList) => {
+    const incoming = Array.from(fileList ?? []);
+    if (!incoming.length) return;
+
+    actionError.value = '';
+    const key = activeKey.value;
+    const existing = [...(pendingByKey.value[key] ?? [])];
+
+    for (const file of incoming) {
+        if (existing.length >= props.maxAttachmentsPerMessage) {
+            actionError.value = `Maximum ${props.maxAttachmentsPerMessage} files per message.`;
+            break;
+        }
+        if (props.maxUploadBytes > 0 && file.size > props.maxUploadBytes) {
+            actionError.value = `"${file.name}" (${formatBytes(file.size)}) exceeds the ${props.maxUploadLabel} server upload limit.`;
+            continue;
+        }
+        const isImage =
+            file.type.startsWith('image/') &&
+            file.type !== 'image/svg+xml' &&
+            !/\.(svgz?|html?|xml)$/i.test(file.name);
+        existing.push({
+            id: `pending-${++pendingIdCounter}`,
+            file,
+            name: file.name || `upload-${pendingIdCounter}`,
+            size: file.size,
+            isImage,
+            previewUrl: isImage ? URL.createObjectURL(file) : null,
+        });
+    }
+
+    pendingByKey.value = { ...pendingByKey.value, [key]: existing };
+};
+
+const onFilePickerChange = (event) => {
+    addPendingFiles(event.target.files);
+    if (event.target) event.target.value = '';
+};
+
+const removePendingFile = (id) => {
+    const key = activeKey.value;
+    const current = pendingByKey.value[key] ?? [];
+    const removed = current.find((item) => item.id === id);
+    if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+    pendingByKey.value = {
+        ...pendingByKey.value,
+        [key]: current.filter((item) => item.id !== id),
+    };
+};
+
+const clearPendingFilesForKey = (key) => {
+    const current = pendingByKey.value[key] ?? [];
+    current.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    });
+    const next = { ...pendingByKey.value };
+    delete next[key];
+    pendingByKey.value = next;
+};
+
+const onComposerPaste = (event) => {
+    const items = Array.from(event.clipboardData?.items ?? []);
+    const files = items
+        .filter((item) => item.kind === 'file')
+        .map((item) => item.getAsFile())
+        .filter(Boolean);
+    if (files.length) {
+        addPendingFiles(files);
+    }
+};
+
+const hasFileDrag = (event) =>
+    Array.from(event.dataTransfer?.types ?? []).includes('Files');
+
+const onThreadDragOver = (event) => {
+    if (hasFileDrag(event)) {
+        isDraggingFile.value = true;
+    }
+};
+
+const onThreadDragLeave = (event) => {
+    if (!event.currentTarget.contains(event.relatedTarget)) {
+        isDraggingFile.value = false;
+    }
+};
+
+const onThreadDrop = (event) => {
+    isDraggingFile.value = false;
+    if (event.dataTransfer?.files?.length) {
+        addPendingFiles(event.dataTransfer.files);
+    }
+};
+
+const extractErrorMessage = (data, status) => {
+    if (data?.errors && typeof data.errors === 'object') {
+        const first = Object.values(data.errors).flat().find(Boolean);
+        if (first) return String(first);
+    }
+    return data?.message || `Request failed (${status}).`;
+};
+
 const subscribeActiveConversationChannel = (key) => {
     if (!echo) return;
 
@@ -473,6 +633,9 @@ const subscribeActiveConversationChannel = (key) => {
             .listenForWhisper('typing', (event) => {
                 if (!event?.id || Number(event.id) === Number(props.currentUser.id)) return;
                 setTypingEntry(String(targetId), event.id, event.name);
+            })
+            .error((err) => {
+                console.warn('Conversation channel error:', err);
             });
     }
 };
@@ -487,7 +650,7 @@ const markConversationRead = async (conversationId, lastMessageId = null) => {
         await fetch(`/chat/conversations/${conversationId}/read`, {
             method: 'POST',
             credentials: 'same-origin',
-            headers: readCsrfHeaders(),
+            headers: readCsrfHeaders(true),
             body: JSON.stringify(lastMessageId ? { last_read_message_id: lastMessageId } : {}),
         });
     } catch {
@@ -514,6 +677,33 @@ const fetchConversation = async (conversationId) => {
         return null;
     }
     return null;
+};
+
+const refreshActiveThreadSilently = async () => {
+    const keySnapshot = activeKey.value;
+    try {
+        const endpoint =
+            keySnapshot === 'global'
+                ? '/chat/messages'
+                : `/chat/conversations/${encodeURIComponent(keySnapshot)}/messages`;
+        const res = await fetch(endpoint, {
+            headers: { Accept: 'application/json' },
+            credentials: 'same-origin',
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (activeKey.value !== keySnapshot) return;
+
+        const stick = isNearBottom();
+        const fresh = data.messages ?? [];
+        fresh.forEach((m) => upsertMessage(m));
+        if (fresh.length) {
+            updateRoomSummaryFromMessage(fresh[fresh.length - 1], false);
+        }
+        if (stick) await scrollToBottom();
+    } catch {
+        // Ignore silent resync error
+    }
 };
 
 const selectConversation = async (key, openOnMobile = true) => {
@@ -557,7 +747,7 @@ const selectConversation = async (key, openOnMobile = true) => {
         messages.value = data.messages ?? [];
         hasMore.value = Boolean(data.has_more);
 
-        if (nextKey !== 'global') {
+        if (nextKey !== 'global' && isTabVisible()) {
             const lastId = messages.value.length ? messages.value[messages.value.length - 1].id : null;
             markConversationRead(Number(nextKey), lastId);
         }
@@ -631,29 +821,81 @@ const emitTypingWhisper = () => {
     }
 };
 
+const postFormDataWithProgress = (url, formData) =>
+    new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', url, true);
+        xhr.withCredentials = true;
+
+        const headers = readCsrfHeaders(false);
+        Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+
+        xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable) {
+                uploadProgress.value = Math.min(100, Math.round((event.loaded / event.total) * 100));
+            }
+        };
+
+        xhr.onload = () => {
+            let data = {};
+            try {
+                data = JSON.parse(xhr.responseText || '{}');
+            } catch {
+                data = {};
+            }
+            if (xhr.status >= 200 && xhr.status < 300) {
+                resolve(data);
+            } else {
+                const msg = xhr.status === 413
+                    ? `Upload too large for server limit (${props.maxUploadLabel}).`
+                    : extractErrorMessage(data, xhr.status);
+                reject(new Error(msg));
+            }
+        };
+
+        xhr.onerror = () => reject(new Error('Network error while uploading attachment(s).'));
+        xhr.send(formData);
+    });
+
 const sendMessage = async () => {
     const body = draft.value.trim();
-    if (!body || sending.value) return;
+    const keySnapshot = activeKey.value;
+    const filesToSend = [...(pendingByKey.value[keySnapshot] ?? [])];
+
+    if ((!body && !filesToSend.length) || sending.value) return;
+
     sending.value = true;
     actionError.value = '';
     broadcastWarning.value = '';
 
-    const keySnapshot = activeKey.value;
     const conversationId = keySnapshot === 'global' ? null : Number(keySnapshot);
+    const replyToId = replyingTo.value?.id ?? null;
 
     try {
-        const res = await fetch('/chat/messages', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: readCsrfHeaders(),
-            body: JSON.stringify({
-                body,
-                reply_to_id: replyingTo.value?.id ?? null,
-                conversation_id: conversationId,
-            }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || `Failed to send (${res.status}).`);
+        let data;
+
+        if (filesToSend.length) {
+            uploadProgress.value = 0;
+            const formData = new FormData();
+            formData.append('body', body);
+            if (conversationId !== null) formData.append('conversation_id', String(conversationId));
+            if (replyToId !== null) formData.append('reply_to_id', String(replyToId));
+            filesToSend.forEach((item) => formData.append('attachments[]', item.file, item.name));
+            data = await postFormDataWithProgress('/chat/messages', formData);
+        } else {
+            const res = await fetch('/chat/messages', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: readCsrfHeaders(true),
+                body: JSON.stringify({
+                    body,
+                    reply_to_id: replyToId,
+                    conversation_id: conversationId,
+                }),
+            });
+            data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
+        }
 
         if (activeKey.value === keySnapshot) {
             upsertMessage(data.message);
@@ -661,6 +903,7 @@ const sendMessage = async () => {
         updateRoomSummaryFromMessage(data.message, false);
         draft.value = '';
         draftsByKey.value[keySnapshot] = '';
+        clearPendingFilesForKey(keySnapshot);
         replyingTo.value = null;
         await nextTick();
         autoResizeComposer();
@@ -672,6 +915,7 @@ const sendMessage = async () => {
     } catch (error) {
         actionError.value = error.message || 'Could not send message.';
     } finally {
+        uploadProgress.value = null;
         sending.value = false;
         composerEl.value?.focus();
     }
@@ -691,7 +935,7 @@ const startReply = (message) => {
 
 const startEdit = (message) => {
     editingMessageId.value = message.id;
-    editBody.value = message.body;
+    editBody.value = message.body ?? '';
     actionError.value = '';
 };
 
@@ -700,21 +944,22 @@ const cancelEdit = () => {
     editBody.value = '';
 };
 
-const saveEdit = async (messageId) => {
+const saveEdit = async (message) => {
     const body = editBody.value.trim();
-    if (!body || savingEdit.value) return;
+    const hasAttachments = Boolean(message.attachments?.length);
+    if ((!body && !hasAttachments) || savingEdit.value) return;
     savingEdit.value = true;
     actionError.value = '';
 
     try {
-        const res = await fetch(`/chat/messages/${messageId}`, {
+        const res = await fetch(`/chat/messages/${message.id}`, {
             method: 'PATCH',
             credentials: 'same-origin',
-            headers: readCsrfHeaders(),
+            headers: readCsrfHeaders(true),
             body: JSON.stringify({ body }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || `Failed to update (${res.status}).`);
+        if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
         upsertMessage(data.message);
         if (
             data.message.conversation_id === null &&
@@ -742,10 +987,10 @@ const deleteMessage = async (message) => {
         const res = await fetch(`/chat/messages/${message.id}`, {
             method: 'DELETE',
             credentials: 'same-origin',
-            headers: readCsrfHeaders(),
+            headers: readCsrfHeaders(true),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || `Failed to delete (${res.status}).`);
+        if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
         removeMessageById(message.id);
         if (message.conversation_id !== null) {
             fetchConversation(message.conversation_id);
@@ -786,11 +1031,11 @@ const startDirectChat = async (userId) => {
         const res = await fetch('/chat/conversations/direct', {
             method: 'POST',
             credentials: 'same-origin',
-            headers: readCsrfHeaders(),
+            headers: readCsrfHeaders(true),
             body: JSON.stringify({ user_id: userId }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || `Could not open chat (${res.status}).`);
+        if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
 
         upsertConversation(data.conversation);
         sidebarSearch.value = '';
@@ -814,11 +1059,11 @@ const createGroupChat = async () => {
         const res = await fetch('/chat/conversations/group', {
             method: 'POST',
             credentials: 'same-origin',
-            headers: readCsrfHeaders(),
+            headers: readCsrfHeaders(true),
             body: JSON.stringify({ name, participant_ids: selectedMemberIds.value }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || `Could not create group (${res.status}).`);
+        if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
 
         upsertConversation(data.conversation);
         showNewModal.value = false;
@@ -850,11 +1095,11 @@ const saveGroupName = async () => {
         const res = await fetch(`/chat/conversations/${conv.id}`, {
             method: 'PATCH',
             credentials: 'same-origin',
-            headers: readCsrfHeaders(),
+            headers: readCsrfHeaders(true),
             body: JSON.stringify({ name }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || `Could not rename group (${res.status}).`);
+        if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
         upsertConversation(data.conversation);
     } catch (error) {
         actionError.value = error.message || 'Could not rename group.';
@@ -874,11 +1119,11 @@ const addGroupMember = async () => {
         const res = await fetch(`/chat/conversations/${conv.id}/members`, {
             method: 'POST',
             credentials: 'same-origin',
-            headers: readCsrfHeaders(),
+            headers: readCsrfHeaders(true),
             body: JSON.stringify({ user_ids: [userId] }),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || `Could not add member (${res.status}).`);
+        if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
         upsertConversation(data.conversation);
         addMemberUserId.value = '';
     } catch (error) {
@@ -898,10 +1143,10 @@ const leaveGroupChat = async () => {
         const res = await fetch(`/chat/conversations/${conv.id}/leave`, {
             method: 'POST',
             credentials: 'same-origin',
-            headers: readCsrfHeaders(),
+            headers: readCsrfHeaders(true),
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.message || `Could not leave group (${res.status}).`);
+        if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
 
         conversationList.value = conversationList.value.filter((c) => Number(c.id) !== Number(conv.id));
         showInfoPanel.value = false;
@@ -975,6 +1220,22 @@ const handleDeletedMessage = (payload) => {
     }
 };
 
+const onVisibilityChange = () => {
+    if (document.visibilityState !== 'visible') return;
+    if (activeKey.value === 'global') {
+        if (isActivelyViewing('global')) globalUnreadCount.value = 0;
+    } else if (isActivelyViewing(activeKey.value) && messages.value.length) {
+        const lastId = messages.value[messages.value.length - 1].id;
+        markConversationRead(Number(activeKey.value), lastId);
+    }
+};
+
+const onGlobalKeydown = (event) => {
+    if (event.key === 'Escape' && previewAttachment.value) {
+        previewAttachment.value = null;
+    }
+};
+
 const connectRealtime = () => {
     if (!props.reverbConfigured) {
         connectionState.value = 'unconfigured';
@@ -989,13 +1250,20 @@ const connectRealtime = () => {
     const pusherConn = echo.connector?.pusher?.connection;
     if (pusherConn) {
         connectionState.value = pusherConn.state === 'connected' ? 'connected' : 'connecting';
+        if (pusherConn.state === 'connected') hasConnectedOnce = true;
         onConnectionChange = (states) => {
             connectionState.value = states.current;
+            if (states.current === 'connected') {
+                if (hasConnectedOnce) {
+                    refreshActiveThreadSilently();
+                    conversationList.value.forEach((c) => fetchConversation(c.id));
+                }
+                hasConnectedOnce = true;
+            }
         };
         pusherConn.bind('state_change', onConnectionChange);
     }
 
-    // 1. Presence + Global Chat
     globalChannel = echo
         .join('global-chat')
         .here((users) => {
@@ -1013,9 +1281,12 @@ const connectRealtime = () => {
         .listenForWhisper('typing', (event) => {
             if (!event?.id || Number(event.id) === Number(props.currentUser.id)) return;
             setTypingEntry('global', event.id, event.name);
+        })
+        .error((err) => {
+            console.warn('Global chat channel error:', err);
+            actionError.value = 'Realtime auth failed for Global Chat. Refresh the page and verify Reverb is running.';
         });
 
-    // 2. Private User Inbox (DMs, Groups, Read Receipts)
     userInboxChannel = echo
         .private(`chat.user.${props.currentUser.id}`)
         .listen('.message.sent', (payload) => handleIncomingMessage(payload))
@@ -1048,9 +1319,12 @@ const connectRealtime = () => {
                     : p
             );
             conversationList.value[idx] = { ...conv, participants };
+        })
+        .error((err) => {
+            console.warn('User inbox channel error:', err);
+            actionError.value = 'Realtime auth failed for private messages. Verify Reverb is restarted.';
         });
 
-    // 3. Typing whisper channel for currently open DM/Group
     subscribeActiveConversationChannel(activeKey.value);
 };
 
@@ -1059,6 +1333,8 @@ onMounted(async () => {
     if (activeConversation.value) {
         renameGroupInput.value = activeConversation.value.display_name ?? '';
     }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('keydown', onGlobalKeydown);
     connectRealtime();
 
     typingCleanupTimer = window.setInterval(() => {
@@ -1078,6 +1354,13 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('keydown', onGlobalKeydown);
+    Object.values(pendingByKey.value).forEach((list) => {
+        list.forEach((item) => {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        });
+    });
     if (typingCleanupTimer) window.clearInterval(typingCleanupTimer);
     if (echo) {
         const pusherConn = echo.connector?.pusher?.connection;
@@ -1118,7 +1401,6 @@ onBeforeUnmount(() => {
                 class="min-h-0 flex-col border-r border-line bg-surface"
                 :class="mobilePane === 'list' ? 'flex' : 'hidden md:flex'"
             >
-                <!-- Sidebar Header -->
                 <div class="space-y-2.5 border-b border-line bg-canvas-inset px-3 py-2.5">
                     <div class="flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2">
@@ -1170,7 +1452,6 @@ onBeforeUnmount(() => {
                     </div>
                 </div>
 
-                <!-- Conversations Scroll List -->
                 <div class="flex-1 overflow-y-auto">
                     <!-- Pinned Global Chat -->
                     <div v-if="showGlobalInSidebar" class="border-b border-line p-1.5">
@@ -1291,7 +1572,6 @@ onBeforeUnmount(() => {
                             <template v-else>No direct or group chats yet. Tap <strong>New chat</strong> to start one.</template>
                         </p>
 
-                        <!-- Quick Start Direct Messages when searching -->
                         <div v-if="sidebarQuickPeople.length" class="mt-2 border-t border-line pt-2">
                             <p class="px-2.5 pb-1 text-xs font-semibold uppercase tracking-wide text-ink-subtle">
                                 Start a chat
@@ -1322,11 +1602,27 @@ onBeforeUnmount(() => {
                 </div>
             </aside>
 
-            <!-- Active Thread Pane -->
+            <!-- Active Thread Pane (with Drag & Drop) -->
             <section
-                class="min-h-0 flex-col bg-canvas"
+                class="relative min-h-0 flex-col bg-canvas"
                 :class="mobilePane === 'thread' ? 'flex' : 'hidden md:flex'"
+                @dragover.prevent="onThreadDragOver"
+                @dragleave="onThreadDragLeave"
+                @drop.prevent="onThreadDrop"
             >
+                <!-- Drop Overlay -->
+                <div
+                    v-if="isDraggingFile"
+                    class="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+                >
+                    <div class="rounded-md border-2 border-dashed border-accent-line bg-surface px-8 py-6 text-center shadow-xl">
+                        <p class="text-base font-semibold text-accent-ink">Drop files to attach</p>
+                        <p class="mt-1 text-xs text-ink-subtle">
+                            Up to {{ maxAttachmentsPerMessage }} files, max {{ maxUploadLabel }} each
+                        </p>
+                    </div>
+                </div>
+
                 <!-- Thread Header -->
                 <header class="flex items-center justify-between gap-2 border-b border-line bg-canvas-inset px-3 py-2 sm:px-4">
                     <div class="flex min-w-0 items-center gap-2.5">
@@ -1347,7 +1643,6 @@ onBeforeUnmount(() => {
                             </span>
                         </button>
 
-                        <!-- Avatar -->
                         <div
                             v-if="isGlobalActive"
                             class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-accent-line bg-accent-soft text-accent-ink"
@@ -1412,8 +1707,8 @@ onBeforeUnmount(() => {
                 <div v-if="broadcastWarning" class="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-sm text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300">
                     {{ broadcastWarning }}
                 </div>
-                <div v-if="actionError" class="flex items-center justify-between border-b border-danger-line bg-danger-soft px-4 py-1.5 text-sm text-danger">
-                    <span class="min-w-0 truncate">{{ actionError }}</span>
+                <div v-if="actionError" class="flex items-center justify-between gap-2 border-b border-danger-line bg-danger-soft px-4 py-1.5 text-sm text-danger">
+                    <span class="min-w-0 break-words">{{ actionError }}</span>
                     <button type="button" @click="actionError = ''" class="shrink-0 font-bold">&#10005;</button>
                 </div>
 
@@ -1439,7 +1734,7 @@ onBeforeUnmount(() => {
                             <p class="text-sm font-semibold text-ink">
                                 {{ isGlobalActive ? 'Global Chat' : activeConversation.display_name }}
                             </p>
-                            <p class="mt-1 text-xs text-ink-subtle">No messages yet. Say hello below.</p>
+                            <p class="mt-1 text-xs text-ink-subtle">No messages yet. Say hello or share a file below.</p>
                         </div>
 
                         <template v-for="row in groupedRows" :key="row.key">
@@ -1480,7 +1775,7 @@ onBeforeUnmount(() => {
 
                                     <div class="flex items-start gap-1" :class="row.isMine ? 'flex-row-reverse' : 'flex-row'">
                                         <div
-                                            class="rounded-2xl border px-3.5 py-2 text-base leading-normal"
+                                            class="rounded-2xl border px-3 py-2 text-base leading-normal"
                                             :class="
                                                 row.isMine
                                                     ? 'border-accent-line bg-accent-soft text-ink'
@@ -1492,17 +1787,110 @@ onBeforeUnmount(() => {
                                                 {{ row.message.reply_to.excerpt }}
                                             </div>
 
-                                            <div v-if="editingMessageId !== row.message.id" class="whitespace-pre-wrap break-words">
-                                                {{ row.message.body }}
-                                                <span v-if="row.message.is_edited" class="ml-1 text-xs italic text-ink-subtle">(edited)</span>
+                                            <!-- Message Images -->
+                                            <div
+                                                v-if="imageAttachments(row.message).length"
+                                                class="grid gap-1.5"
+                                                :class="[
+                                                    imageAttachments(row.message).length > 1 ? 'grid-cols-2' : 'grid-cols-1',
+                                                    row.message.body || nonImageAttachments(row.message).length ? 'mb-2' : '',
+                                                ]"
+                                            >
+                                                <button
+                                                    v-for="img in imageAttachments(row.message)"
+                                                    :key="img.id"
+                                                    type="button"
+                                                    @click="previewAttachment = img"
+                                                    class="block overflow-hidden rounded-lg border border-line bg-canvas text-left transition hover:opacity-95"
+                                                >
+                                                    <img
+                                                        :src="img.preview_url"
+                                                        :alt="img.original_name"
+                                                        loading="lazy"
+                                                        class="max-h-64 w-full object-cover"
+                                                    />
+                                                </button>
                                             </div>
 
-                                            <form v-else @submit.prevent="saveEdit(row.message.id)" class="space-y-2">
+                                            <!-- Non-image Attachments -->
+                                            <div
+                                                v-if="nonImageAttachments(row.message).length"
+                                                class="space-y-1.5"
+                                                :class="row.message.body ? 'mb-2' : ''"
+                                            >
+                                                <div
+                                                    v-for="att in nonImageAttachments(row.message)"
+                                                    :key="att.id"
+                                                    class="overflow-hidden rounded-lg border border-line bg-canvas"
+                                                >
+                                                    <video
+                                                        v-if="att.preview_kind === 'video' && att.preview_url"
+                                                        :src="att.preview_url"
+                                                        controls
+                                                        preload="metadata"
+                                                        class="max-h-60 w-full bg-black"
+                                                    />
+                                                    <audio
+                                                        v-else-if="att.preview_kind === 'audio' && att.preview_url"
+                                                        :src="att.preview_url"
+                                                        controls
+                                                        preload="metadata"
+                                                        class="w-60 max-w-full p-2"
+                                                    />
+
+                                                    <div class="flex items-center justify-between gap-2.5 px-2.5 py-2">
+                                                        <div class="flex min-w-0 items-center gap-2">
+                                                            <span
+                                                                class="shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-semibold uppercase"
+                                                                :class="attachmentBadgeClass(att)"
+                                                            >
+                                                                {{ att.extension.slice(0, 5) }}
+                                                            </span>
+                                                            <div class="min-w-0">
+                                                                <p class="truncate text-xs font-semibold text-ink" :title="att.original_name">
+                                                                    {{ att.original_name }}
+                                                                </p>
+                                                                <p class="text-xs text-ink-subtle">{{ att.size_human }}</p>
+                                                            </div>
+                                                        </div>
+                                                        <div class="flex shrink-0 items-center gap-1.5">
+                                                            <button
+                                                                v-if="att.preview_kind === 'pdf' || att.preview_kind === 'text'"
+                                                                type="button"
+                                                                @click="previewAttachment = att"
+                                                                class="rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-medium text-ink hover:bg-btn-hover"
+                                                            >
+                                                                View
+                                                            </button>
+                                                            <a
+                                                                :href="att.download_url"
+                                                                download
+                                                                class="rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-medium text-ink hover:bg-btn-hover"
+                                                            >
+                                                                Download
+                                                            </a>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Message Text / Edit -->
+                                            <template v-if="editingMessageId !== row.message.id">
+                                                <div v-if="row.message.body" class="whitespace-pre-wrap break-words">
+                                                    {{ row.message.body }}
+                                                    <span v-if="row.message.is_edited" class="ml-1 text-xs italic text-ink-subtle">(edited)</span>
+                                                </div>
+                                                <div v-else-if="row.message.is_edited" class="text-xs italic text-ink-subtle">
+                                                    (edited)
+                                                </div>
+                                            </template>
+
+                                            <form v-else @submit.prevent="saveEdit(row.message)" class="space-y-2">
                                                 <textarea
                                                     v-model="editBody"
                                                     rows="2"
                                                     maxlength="2000"
-                                                    required
+                                                    :required="!row.message.attachments?.length"
                                                     class="w-60 max-w-full rounded-md border border-line bg-canvas px-2.5 py-1.5 text-base text-ink outline-none focus:border-link sm:w-80 sm:text-sm"
                                                 />
                                                 <div class="flex justify-end gap-1.5">
@@ -1543,12 +1931,76 @@ onBeforeUnmount(() => {
 
                     <div v-if="replyingTo" class="mb-2 flex items-center justify-between gap-2 rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink-muted">
                         <div class="min-w-0 truncate">
-                            Replying to <strong class="text-ink">{{ replyingTo.author_name }}</strong>: {{ replyingTo.body }}
+                            Replying to <strong class="text-ink">{{ replyingTo.author_name }}</strong>: {{ replyPreviewText(replyingTo) }}
                         </div>
                         <button type="button" @click="replyingTo = null" class="shrink-0 font-bold text-ink-subtle">&#10005;</button>
                     </div>
 
+                    <!-- Staged Attachments Strip -->
+                    <div v-if="pendingFiles.length" class="mb-2 flex flex-wrap gap-2">
+                        <div
+                            v-for="item in pendingFiles"
+                            :key="item.id"
+                            class="flex max-w-[220px] items-center gap-2 rounded-md border border-line bg-surface p-1.5 pr-2"
+                        >
+                            <img
+                                v-if="item.isImage && item.previewUrl"
+                                :src="item.previewUrl"
+                                :alt="item.name"
+                                class="h-9 w-9 shrink-0 rounded object-cover"
+                            />
+                            <span
+                                v-else
+                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-line bg-canvas-inset font-mono text-xs font-semibold uppercase text-ink-muted"
+                            >
+                                {{ (item.name.split('.').pop() || 'FILE').slice(0, 4) }}
+                            </span>
+                            <div class="min-w-0 flex-1">
+                                <p class="truncate text-xs font-medium text-ink">{{ item.name }}</p>
+                                <p class="text-xs text-ink-subtle">{{ formatBytes(item.size) }}</p>
+                            </div>
+                            <button
+                                type="button"
+                                :disabled="sending"
+                                @click="removePendingFile(item.id)"
+                                class="shrink-0 text-xs font-bold text-danger hover:opacity-80 disabled:opacity-40"
+                                aria-label="Remove attachment"
+                            >
+                                &#10005;
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Upload Progress Bar -->
+                    <div v-if="uploadProgress !== null" class="mb-2 space-y-1">
+                        <div class="h-1.5 w-full overflow-hidden rounded-full bg-line">
+                            <div class="h-full bg-accent transition-all" :style="{ width: `${uploadProgress}%` }" />
+                        </div>
+                        <p class="text-right text-xs font-medium text-ink-muted">Uploading {{ uploadProgress }}%</p>
+                    </div>
+
+                    <input
+                        ref="fileInputEl"
+                        type="file"
+                        multiple
+                        class="hidden"
+                        @change="onFilePickerChange"
+                    />
+
                     <div class="flex items-end gap-2">
+                        <button
+                            type="button"
+                            :disabled="sending || pendingFiles.length >= maxAttachmentsPerMessage"
+                            @click="fileInputEl?.click()"
+                            class="inline-flex h-[2.375rem] w-[2.375rem] shrink-0 items-center justify-center rounded-md border border-line bg-btn-bg text-ink transition hover:bg-btn-hover disabled:opacity-45"
+                            :title="`Attach files (max ${maxAttachmentsPerMessage}, up to ${maxUploadLabel} each)`"
+                            aria-label="Attach files"
+                        >
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13" />
+                            </svg>
+                        </button>
+
                         <textarea
                             ref="composerEl"
                             v-model="draft"
@@ -1557,11 +2009,13 @@ onBeforeUnmount(() => {
                             :placeholder="isGlobalActive ? 'Message Global Chat…' : `Message ${activeConversation.display_name}…`"
                             @input="emitTypingWhisper"
                             @keydown="onComposerKeydown"
+                            @paste="onComposerPaste"
                             class="max-h-32 min-h-[2.375rem] flex-1 resize-none rounded-md border border-line bg-canvas px-3 py-1.5 text-base text-ink outline-none placeholder:text-ink-subtle/70 focus:border-link focus:ring-2 focus:ring-link/25"
                         />
+
                         <button
                             type="submit"
-                            :disabled="sending || !draft.trim()"
+                            :disabled="!canSendComposer"
                             class="h-[2.375rem] shrink-0 rounded-md bg-accent px-4 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-45"
                         >
                             {{ sending ? '…' : 'Send' }}
@@ -1580,7 +2034,6 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="flex-1 space-y-4 overflow-y-auto p-3">
-                    <!-- Global Presence -->
                     <template v-if="isGlobalActive">
                         <p v-if="!sortedOnlineUsers.length" class="py-4 text-center text-xs text-ink-subtle">
                             {{ connectionState === 'connected' ? 'Syncing…' : 'Reverb offline' }}
@@ -1612,7 +2065,6 @@ onBeforeUnmount(() => {
                         </ul>
                     </template>
 
-                    <!-- DM Info -->
                     <template v-else-if="activeConversation.type === 'direct'">
                         <div class="flex flex-col items-center rounded-md border border-line bg-surface p-4 text-center">
                             <UserAvatar :name="activeConversation.avatar_name" :seed="activeConversation.avatar_seed" size="md" />
@@ -1624,7 +2076,6 @@ onBeforeUnmount(() => {
                         </div>
                     </template>
 
-                    <!-- Group Info -->
                     <template v-else>
                         <form v-if="activeConversation.can_manage" @submit.prevent="saveGroupName" class="space-y-2">
                             <label class="block text-xs font-semibold uppercase tracking-wide text-ink-subtle">Group name</label>
@@ -1816,6 +2267,52 @@ onBeforeUnmount(() => {
                         </button>
                     </div>
                 </template>
+            </div>
+        </div>
+
+        <!-- Attachment Lightbox Preview Modal -->
+        <div
+            v-if="previewAttachment"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs"
+            @click.self="previewAttachment = null"
+        >
+            <div class="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-md border border-line bg-surface shadow-2xl">
+                <div class="flex items-center justify-between gap-3 border-b border-line bg-canvas-inset px-4 py-2.5">
+                    <div class="min-w-0">
+                        <p class="truncate text-sm font-semibold text-ink">{{ previewAttachment.original_name }}</p>
+                        <p class="truncate text-xs text-ink-subtle">{{ previewAttachment.size_human }} &middot; {{ previewAttachment.mime_type }}</p>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-2">
+                        <a
+                            :href="previewAttachment.download_url"
+                            download
+                            class="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover"
+                        >
+                            Download
+                        </a>
+                        <button
+                            type="button"
+                            @click="previewAttachment = null"
+                            class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-sm font-medium text-ink hover:bg-btn-hover"
+                        >
+                            Close
+                        </button>
+                    </div>
+                </div>
+
+                <div class="flex flex-1 items-center justify-center overflow-auto bg-canvas p-4">
+                    <img
+                        v-if="previewAttachment.preview_kind === 'image'"
+                        :src="previewAttachment.preview_url"
+                        :alt="previewAttachment.original_name"
+                        class="max-h-[75dvh] rounded-md object-contain"
+                    />
+                    <iframe
+                        v-else-if="previewAttachment.preview_kind === 'pdf' || previewAttachment.preview_kind === 'text'"
+                        :src="previewAttachment.preview_url"
+                        class="h-[75dvh] w-full rounded-md border border-line bg-surface"
+                    />
+                </div>
             </div>
         </div>
 

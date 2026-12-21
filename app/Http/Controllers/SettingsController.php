@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Enums\UserRole;
+use App\Models\ChatAttachment;
+use App\Models\DriveFile;
 use App\Models\Setting;
+use App\Services\HubStorageService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -16,7 +19,7 @@ use Inertia\Response;
 
 class SettingsController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, HubStorageService $storage): Response
     {
         $user = $request->user();
         $isSuperAdmin = $user->hasRole(UserRole::SuperAdmin->value);
@@ -63,6 +66,19 @@ class SettingsController extends Controller
                 'hub_notice' => (string) (Setting::getValue('hub_notice', '') ?? ''),
                 'chat_topic' => (string) (Setting::getValue('chat_topic', '') ?? ''),
                 'ip_mode' => (string) (Setting::getValue('ip_mode', 'blocklist') ?? 'blocklist'),
+            ] : null,
+            'storageSettings' => $isSuperAdmin ? [
+                'current_root' => $storage->currentRoot(),
+                'default_root' => $storage->defaultRoot(),
+                'is_custom' => $storage->isCustomRoot(),
+                'drive_dir' => $storage->currentRoot().'/drive',
+                'chat_dir' => $storage->currentRoot().'/chat',
+                'is_writable' => $storage->isDirectoryWritable($storage->currentRoot()),
+                'free_space_human' => $storage->humanBytes($storage->freeBytes($storage->currentRoot())),
+                'total_space_human' => $storage->humanBytes($storage->totalBytes($storage->currentRoot())),
+                'drive_files_count' => Schema::hasTable('files') ? DriveFile::count() : 0,
+                'chat_attachments_count' => Schema::hasTable('chat_attachments') ? ChatAttachment::count() : 0,
+                'files_outside_current' => $storage->countFilesOutside($storage->currentRoot()),
             ] : null,
             'systemInfo' => $isSuperAdmin ? [
                 'php_version' => PHP_VERSION,
@@ -168,6 +184,74 @@ class SettingsController extends Controller
         Setting::setValue('chat_topic', (string) ($validated['chat_topic'] ?? ''));
 
         return back()->with('success', 'Hub settings saved.');
+    }
+
+    public function updateStorageDirectory(Request $request, HubStorageService $storage): RedirectResponse
+    {
+        abort_unless($request->user()->hasRole(UserRole::SuperAdmin->value), 403);
+
+        $request->merge([
+            'storage_root' => trim((string) $request->input('storage_root', '')),
+        ]);
+
+        $validated = $request->validate([
+            'storage_root' => ['nullable', 'string', 'max:450'],
+            'move_existing' => ['nullable', 'boolean'],
+        ]);
+
+        $requested = (string) ($validated['storage_root'] ?? '');
+        $check = $storage->validateAndPrepare($requested);
+
+        if (! $check['ok']) {
+            return back()->with('error', $check['error']);
+        }
+
+        $resolved = $check['path'];
+        Setting::setValue(
+            HubStorageService::SETTING_KEY,
+            $storage->isDefaultPath($resolved) ? null : $resolved
+        );
+
+        if (! empty($validated['move_existing'])) {
+            $stats = $storage->moveExistingFilesTo($resolved);
+            $message = "Storage directory set to {$resolved}. Moved {$stats['moved']} file(s)";
+            if ($stats['missing'] > 0) {
+                $message .= ", {$stats['missing']} missing";
+            }
+            if ($stats['failed'] > 0) {
+                $message .= ", {$stats['failed']} failed";
+            }
+            return back()->with($stats['failed'] > 0 ? 'error' : 'success', $message.'.');
+        }
+
+        return back()->with(
+            'success',
+            $storage->isDefaultPath($resolved)
+                ? "Storage directory reset to default ({$resolved})."
+                : "Storage directory set to {$resolved}."
+        );
+    }
+
+    public function moveStorageFiles(Request $request, HubStorageService $storage): RedirectResponse
+    {
+        abort_unless($request->user()->hasRole(UserRole::SuperAdmin->value), 403);
+
+        $current = $storage->currentRoot();
+        $check = $storage->validateAndPrepare($current);
+        if (! $check['ok']) {
+            return back()->with('error', $check['error']);
+        }
+
+        $stats = $storage->moveExistingFilesTo($check['path']);
+        $message = "Moved {$stats['moved']} file(s) to {$check['path']}";
+        if ($stats['missing'] > 0) {
+            $message .= ", {$stats['missing']} missing";
+        }
+        if ($stats['failed'] > 0) {
+            $message .= ", {$stats['failed']} failed";
+        }
+
+        return back()->with($stats['failed'] > 0 ? 'error' : 'success', $message.'.');
     }
 
     private function databaseSessionsAvailable(): bool

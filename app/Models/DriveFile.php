@@ -14,6 +14,7 @@ class DriveFile extends Model
         'original_name',
         'stored_path',
         'disk',
+        'storage_root',
         'mime_type',
         'size',
         'uploaded_by',

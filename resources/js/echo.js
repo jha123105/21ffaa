@@ -3,11 +3,14 @@ import Pusher from 'pusher-js';
 
 let echoInstance = null;
 
-function readCsrfHeaders() {
+function readCsrfHeaders(includeJsonContentType = true) {
     const headers = {
-        'Content-Type': 'application/json',
         Accept: 'application/json',
     };
+
+    if (includeJsonContentType) {
+        headers['Content-Type'] = 'application/json';
+    }
 
     const metaToken = document.querySelector('meta[name="csrf-token"]')?.content;
     if (metaToken) {
@@ -40,8 +43,16 @@ export function getEcho() {
 
     const envHost = import.meta.env.VITE_REVERB_HOST;
     const wsHost = !envHost || envHost === 'auto' ? window.location.hostname : envHost;
-    const scheme = import.meta.env.VITE_REVERB_SCHEME ?? 'http';
-    const port = Number(import.meta.env.VITE_REVERB_PORT ?? 8080);
+    const envScheme = import.meta.env.VITE_REVERB_SCHEME ?? 'http';
+    const scheme =
+        envScheme === 'auto'
+            ? (window.location.protocol === 'https:' ? 'https' : 'http')
+            : envScheme;
+    const envPort = import.meta.env.VITE_REVERB_PORT;
+    const port =
+        envPort === 'auto'
+            ? (window.location.port ? Number(window.location.port) : (scheme === 'https' ? 443 : 80))
+            : Number(envPort ?? 8080);
 
     echoInstance = new Echo({
         broadcaster: 'reverb',
@@ -56,7 +67,7 @@ export function getEcho() {
                 fetch('/broadcasting/auth', {
                     method: 'POST',
                     credentials: 'same-origin',
-                    headers: readCsrfHeaders(),
+                    headers: readCsrfHeaders(true),
                     body: JSON.stringify({
                         socket_id: socketId,
                         channel_name: channel.name,
@@ -71,7 +82,10 @@ export function getEcho() {
                         return res.json();
                     })
                     .then((data) => callback(null, data))
-                    .catch((error) => callback(error, null));
+                    .catch((error) => {
+                        console.warn('Broadcast auth failed:', error);
+                        callback(error, null);
+                    });
             },
         }),
     });
