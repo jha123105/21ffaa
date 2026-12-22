@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import UserAvatar from '@/Components/UserAvatar.vue';
 import { useConfirm } from '@/composables/useConfirm';
 import { useTheme } from '@/composables/useTheme';
 
@@ -27,6 +28,50 @@ const { themeMode, setTheme } = useTheme();
 const profileForm = useForm({
     name: props.profile?.name ?? '',
 });
+
+const avatarInputRef = ref(null);
+const avatarForm = useForm({
+    avatar: null,
+});
+
+const chooseAvatar = () => {
+    avatarForm.clearErrors();
+    avatarInputRef.value?.click();
+};
+
+const handleAvatarChange = (event) => {
+    const file = event.target.files?.[0] ?? null;
+    if (avatarInputRef.value) avatarInputRef.value.value = '';
+    if (!file) return;
+
+    avatarForm.clearErrors();
+    avatarForm.avatar = file;
+    avatarForm.post('/settings/avatar', {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: () => {
+            avatarForm.reset('avatar');
+        },
+        onError: () => {
+            avatarForm.reset('avatar');
+        },
+    });
+};
+
+const removeAvatar = async () => {
+    const ok = await confirm({
+        title: 'Remove profile picture?',
+        message: 'Your avatar will switch back to your initials.',
+        confirmText: 'Remove',
+        variant: 'danger',
+    });
+    if (!ok) return;
+
+    router.delete('/settings/avatar', {
+        preserveScroll: true,
+        onSuccess: () => avatarForm.clearErrors(),
+    });
+};
 
 const passwordForm = useForm({
     current_password: '',
@@ -360,6 +405,54 @@ const removeMount = async (mount) => {
                 <section v-if="activeTab === 'profile'" class="overflow-hidden rounded-md border border-line bg-surface">
                     <div class="border-b border-line bg-canvas-inset px-4 py-2.5">
                         <h2 class="text-base font-semibold text-ink">Public profile</h2>
+                    </div>
+
+                    <!-- Profile picture (outside profile <form> to avoid nested forms) -->
+                    <div class="flex flex-col gap-4 border-b border-line p-4 sm:flex-row sm:items-center">
+                        <div class="shrink-0">
+                            <UserAvatar
+                                :name="profile.name"
+                                :seed="profile.username"
+                                :src="profile.avatar_url ?? ''"
+                                size="xl"
+                                class="ring-1 ring-line"
+                            />
+                        </div>
+                        <div class="min-w-0 flex-1 space-y-2">
+                            <div>
+                                <p class="text-sm font-semibold text-ink">Profile picture</p>
+                                <p class="text-xs text-ink-subtle">
+                                    JPG, PNG, WebP, or GIF (max {{ profile.max_avatar_label ?? '10 MB' }}). Automatically cropped square and resized to 256&times;256.
+                                </p>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <input
+                                    ref="avatarInputRef"
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp,image/gif"
+                                    class="hidden"
+                                    @change="handleAvatarChange"
+                                />
+                                <button
+                                    type="button"
+                                    @click="chooseAvatar"
+                                    :disabled="avatarForm.processing"
+                                    class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-xs font-medium text-ink transition hover:bg-btn-hover disabled:opacity-60"
+                                >
+                                    {{ avatarForm.processing ? (avatarForm.progress ? `Uploading ${avatarForm.progress.percentage}%…` : 'Uploading…') : (profile.avatar_url ? 'Change photo' : 'Upload photo') }}
+                                </button>
+                                <button
+                                    v-if="profile.avatar_url"
+                                    type="button"
+                                    @click="removeAvatar"
+                                    :disabled="avatarForm.processing"
+                                    class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-xs font-medium text-danger transition hover:bg-btn-hover disabled:opacity-60"
+                                >
+                                    Remove
+                                </button>
+                            </div>
+                            <p v-if="avatarForm.errors.avatar" class="text-xs text-danger">{{ avatarForm.errors.avatar }}</p>
+                        </div>
                     </div>
 
                     <form @submit.prevent="saveProfile" class="space-y-4 p-4">

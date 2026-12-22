@@ -1707,6 +1707,7 @@ onBeforeUnmount(() => {
                                         <UserAvatar
                                             :name="conv.avatar_name"
                                             :seed="conv.avatar_seed"
+                                            :src="conv.avatar_url ?? ''"
                                             size="sm"
                                         />
                                         <span
@@ -1763,7 +1764,7 @@ onBeforeUnmount(() => {
                                         class="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition hover:bg-surface-muted/60"
                                     >
                                         <div class="relative shrink-0">
-                                            <UserAvatar :name="person.name" :seed="String(person.id)" size="xs" />
+                                            <UserAvatar :name="person.name" :seed="String(person.id)" :src="person.avatar_url ?? ''" size="xs" />
                                             <span
                                                 v-if="onlineUserIds.has(Number(person.id))"
                                                 class="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-surface"
@@ -1834,6 +1835,7 @@ onBeforeUnmount(() => {
                             <UserAvatar
                                 :name="activeConversation.avatar_name"
                                 :seed="activeConversation.avatar_seed"
+                                :src="activeConversation.avatar_url ?? ''"
                                 size="sm"
                             />
                             <span
@@ -1948,6 +1950,7 @@ onBeforeUnmount(() => {
                                         v-if="!row.grouped"
                                         :name="row.message.author_name"
                                         :seed="String(row.message.user_id ?? row.message.author_name)"
+                                        :src="row.message.author_avatar_url ?? ''"
                                         size="xs"
                                         class="mt-0.5"
                                     />
@@ -2287,7 +2290,7 @@ onBeforeUnmount(() => {
                             <li v-for="member in sortedOnlineUsers" :key="member.id" class="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-surface-muted">
                                 <div class="flex min-w-0 items-center gap-2">
                                     <div class="relative shrink-0">
-                                        <UserAvatar :name="member.name" :seed="String(member.id)" size="xs" />
+                                        <UserAvatar :name="member.name" :seed="String(member.id)" :src="member.avatar_url ?? ''" size="xs" />
                                         <span class="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-canvas-inset" />
                                     </div>
                                     <div class="min-w-0">
@@ -2312,7 +2315,7 @@ onBeforeUnmount(() => {
 
                     <template v-else-if="activeConversation.type === 'direct'">
                         <div class="flex flex-col items-center rounded-md border border-line bg-surface p-4 text-center">
-                            <UserAvatar :name="activeConversation.avatar_name" :seed="activeConversation.avatar_seed" size="md" />
+                            <UserAvatar :name="activeConversation.avatar_name" :seed="activeConversation.avatar_seed" :src="activeConversation.avatar_url ?? ''" size="md" />
                             <p class="mt-2.5 text-base font-semibold text-ink">{{ activeConversation.display_name }}</p>
                             <p class="font-mono text-xs text-ink-subtle">{{ activeConversation.subtitle }}</p>
                             <p v-if="activeConversation.other_user_role_label" class="mt-2 rounded-full border border-line bg-canvas-inset px-2.5 py-0.5 text-xs font-medium text-ink-muted">
@@ -2346,7 +2349,7 @@ onBeforeUnmount(() => {
                                 <li v-for="member in activeConversation.participants" :key="member.id" class="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-surface-muted">
                                     <div class="flex min-w-0 items-center gap-2">
                                         <div class="relative shrink-0">
-                                            <UserAvatar :name="member.name" :seed="String(member.id)" size="xs" />
+                                            <UserAvatar :name="member.name" :seed="String(member.id)" :src="member.avatar_url ?? ''" size="xs" />
                                             <span
                                                 v-if="onlineUserIds.has(Number(member.id))"
                                                 class="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-canvas-inset"
@@ -2427,7 +2430,7 @@ onBeforeUnmount(() => {
                     <ul v-else class="space-y-1.5">
                         <li v-for="member in sortedOnlineUsers" :key="member.id" class="flex items-center justify-between gap-2 rounded-md border border-line bg-canvas px-3 py-2">
                             <div class="flex min-w-0 items-center gap-2.5">
-                                <UserAvatar :name="member.name" :seed="String(member.id)" size="xs" />
+                                <UserAvatar :name="member.name" :seed="String(member.id)" :src="member.avatar_url ?? ''" size="xs" />
                                 <div class="min-w-0">
                                     <p class="truncate text-sm font-medium text-ink">{{ member.name }}</p>
                                     <p class="text-xs text-ink-subtle">{{ member.role_label }}</p>
@@ -2447,7 +2450,7 @@ onBeforeUnmount(() => {
 
                 <template v-else-if="activeConversation.type === 'direct'">
                     <div class="flex flex-col items-center rounded-md border border-line bg-canvas p-4 text-center">
-                        <UserAvatar :name="activeConversation.avatar_name" :seed="activeConversation.avatar_seed" size="md" />
+                        <UserAvatar :name="activeConversation.avatar_name" :seed="activeConversation.avatar_seed" :src="activeConversation.avatar_url ?? ''" size="md" />
                         <p class="mt-2.5 text-base font-semibold text-ink">{{ activeConversation.display_name }}</p>
                         <p class="font-mono text-xs text-ink-subtle">{{ activeConversation.subtitle }}</p>
                         <p v-if="activeConversation.other_user_role_label" class="mt-2 rounded-full border border-line bg-canvas-inset px-2.5 py-0.5 text-xs font-medium text-ink-muted">
@@ -2474,7 +2477,7 @@ onBeforeUnmount(() => {
                         <ul class="space-y-1.5">
                             <li v-for="member in activeConversation.participants" :key="member.id" class="flex items-center justify-between gap-2 rounded-md border border-line bg-canvas px-3 py-2">
                                 <div class="flex min-w-0 items-center gap-2">
-                                    <UserAvatar :name="member.name" :seed="String(member.id)" size="xs" />
+                                    <UserAvatar :name="member.name" :seed="String(member.id)" :src="member.avatar_url ?? ''" size="xs" />
                                     <div class="min-w-0">
                                         <p class="truncate text-sm font-medium text-ink">{{ member.name }}</p>
                                         <p class="truncate font-mono text-xs text-ink-subtle">@{{ member.username }}</p>
@@ -2800,7 +2803,7 @@ onBeforeUnmount(() => {
                             >
                                 <div class="flex min-w-0 items-center gap-2.5">
                                     <div class="relative shrink-0">
-                                        <UserAvatar :name="person.name" :seed="String(person.id)" size="sm" />
+                                        <UserAvatar :name="person.name" :seed="String(person.id)" :src="person.avatar_url ?? ''" size="sm" />
                                         <span
                                             v-if="onlineUserIds.has(Number(person.id))"
                                             class="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-surface"
@@ -2826,7 +2829,7 @@ onBeforeUnmount(() => {
                                         @change="toggleMemberSelection(person.id)"
                                         class="rounded border-line text-accent focus:ring-accent"
                                     />
-                                    <UserAvatar :name="person.name" :seed="String(person.id)" size="xs" />
+                                    <UserAvatar :name="person.name" :seed="String(person.id)" :src="person.avatar_url ?? ''" size="xs" />
                                     <div class="min-w-0">
                                         <p class="truncate text-sm font-semibold text-ink">{{ person.name }}</p>
                                         <p class="truncate font-mono text-xs text-ink-subtle">@{{ person.username }}</p>

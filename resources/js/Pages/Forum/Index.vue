@@ -343,7 +343,7 @@ const cleanPageLabel = (label) =>
 
                         <!-- Author Metadata -->
                         <div class="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-ink-subtle">
-                            <UserAvatar :name="thread.author_name" :seed="thread.author_name" size="xs" />
+                            <UserAvatar :name="thread.author_name" :seed="thread.author_name" size="xs" :src="thread.author_avatar_url ?? ''" />
                             <span class="font-medium text-ink-muted">{{ thread.author_name }}</span>
                             <span>&middot;</span>
                             <span>#{{ thread.id }}</span>
@@ -428,7 +428,7 @@ const cleanPageLabel = (label) =>
                                     </div>
 
                                     <div class="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-subtle">
-                                        <UserAvatar :name="thread.author_name" :seed="thread.author_name" size="xs" />
+                                        <UserAvatar :name="thread.author_name" :seed="thread.author_name" size="xs" :src="thread.author_avatar_url ?? ''" />
                                         <span>
                                             #{{ thread.id }} opened
                                             <span class="whitespace-nowrap">{{ thread.created_at_human }}</span>

@@ -210,7 +210,7 @@ const cleanPageLabel = (label) =>
         <article class="overflow-hidden rounded-md border border-line bg-surface">
             <div class="flex items-center justify-between gap-2 border-b border-line bg-canvas-inset px-3 py-2 text-xs">
                 <div class="flex items-center gap-2 text-ink-muted">
-                    <UserAvatar :name="thread.author_name" :seed="thread.author_name" size="xs" />
+                    <UserAvatar :name="thread.author_name" :seed="thread.author_name" size="xs" :src="thread.author_avatar_url ?? ''" />
                     <strong class="font-semibold text-ink">{{ thread.author_name }}</strong>
                     <span v-if="thread.author_role_label" class="rounded-full border border-line bg-surface px-1.5 py-0 text-xs font-medium">{{ thread.author_role_label }}</span>
                     <span :title="thread.created_at_full">{{ thread.created_at_human }}</span>
@@ -272,7 +272,7 @@ const cleanPageLabel = (label) =>
             >
                 <div class="flex items-center justify-between gap-2 border-b border-line bg-canvas-inset px-3 py-2 text-xs">
                     <div class="flex flex-wrap items-center gap-2 text-ink-muted">
-                        <UserAvatar :name="post.author_name" :seed="post.author_name" size="xs" />
+                        <UserAvatar :name="post.author_name" :seed="post.author_name" size="xs" :src="post.author_avatar_url ?? ''" />
                         <strong class="font-semibold text-ink">{{ post.author_name }}</strong>
                         <span v-if="post.author_role_label" class="rounded-full border border-line bg-surface px-1.5 py-0 text-xs font-medium">{{ post.author_role_label }}</span>
                         <span :title="post.created_at_full">{{ post.created_at_human }}</span>

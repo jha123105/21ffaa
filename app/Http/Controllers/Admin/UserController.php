@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Services\AvatarService;
+use App\Services\HubStorageService;
+
 use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
 use App\Models\FolderPermission;
@@ -74,6 +77,7 @@ class UserController extends Controller
                 'id' => $user->id,
                 'name' => $user->name,
                 'username' => $user->username,
+                'avatar_url' => $user->avatarUrl(),
                 'role' => $primaryRole,
                 'role_label' => UserRole::tryFrom((string) $primaryRole)?->label() ?? 'Member',
                 'is_admin_role' => in_array($primaryRole, [UserRole::SuperAdmin->value, UserRole::Admin->value], true),
@@ -224,7 +228,7 @@ class UserController extends Controller
         return back()->with('success', "Revoked {$count} active session(s) for {$user->name}.");
     }
 
-    public function destroy(Request $request, User $user): RedirectResponse
+    public function destroy(Request $request, User $user, HubStorageService $storage, AvatarService $avatars): RedirectResponse
     {
         $actor = $request->user();
 
@@ -239,8 +243,11 @@ class UserController extends Controller
         }
 
         $name = $user->name;
+        $avatarRoot = $user->avatar_storage_root;
+        $avatarPath = $user->avatar_path;
         $this->revokeUserSessions($user->id);
         $user->delete();
+        $avatars->delete($storage, $avatarRoot, $avatarPath);
 
         return back()->with('success', "Deleted account for {$name}.");
     }

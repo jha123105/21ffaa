@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ChatAttachment;
 use App\Models\DriveFile;
 use App\Models\ForumAttachment;
+use App\Models\User;
 use App\Models\Setting;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Http\UploadedFile;
@@ -194,7 +195,7 @@ class HubStorageService
             ];
         }
 
-        foreach (['', '/drive', '/chat', '/forum'] as $suffix) {
+        foreach (['', '/drive', '/chat', '/forum', '/avatars'] as $suffix) {
             $dir = $resolved.$suffix;
             if (! is_dir($dir) && ! @mkdir($dir, 0700, true) && ! is_dir($dir)) {
                 return [
@@ -205,7 +206,7 @@ class HubStorageService
         }
 
         // Verify real write capability (is_writable can be unreliable on some mounts/ACLs)
-        foreach (['/drive', '/chat', '/forum'] as $suffix) {
+        foreach (['/drive', '/chat', '/forum', '/avatars'] as $suffix) {
             $probe = $resolved.$suffix.'/.gog_write_test_'.Str::random(12);
             $wrote = @file_put_contents($probe, 'ok');
             if ($wrote === false) {
@@ -317,6 +318,68 @@ class HubStorageService
             });
         }
 
+        if (Schema::hasTable('users') && Schema::hasColumn('users', 'avatar_path') && Schema::hasColumn('users', 'avatar_storage_root')) {
+            User::query()
+                ->whereNotNull('avatar_path')
+                ->where('avatar_path', '!=', '')
+                ->orderBy('id')
+                ->chunkById(100, function ($rows) use ($target, $targetDbValue, $targetDisk, &$stats) {
+                    foreach ($rows as $user) {
+                        $sourceRoot = ($user->avatar_storage_root !== null && trim($user->avatar_storage_root) !== '')
+                            ? ($this->normalizeAbsolutePath($user->avatar_storage_root) ?? $this->defaultRoot())
+                            : $this->defaultRoot();
+
+                        if ($sourceRoot === $target) {
+                            $stats['skipped']++;
+
+                            continue;
+                        }
+
+                        $sourceDisk = $this->diskForRoot($sourceRoot);
+                        if (! $sourceDisk->exists($user->avatar_path)) {
+                            $stats['missing']++;
+
+                            continue;
+                        }
+
+                        $sourceSize = $sourceDisk->size($user->avatar_path);
+                        $stream = $sourceDisk->readStream($user->avatar_path);
+                        if (! is_resource($stream)) {
+                            $stats['failed']++;
+
+                            continue;
+                        }
+
+                        try {
+                            $written = $targetDisk->writeStream($user->avatar_path, $stream);
+                        } finally {
+                            if (is_resource($stream)) {
+                                fclose($stream);
+                            }
+                        }
+
+                        if (! $written || ! $targetDisk->exists($user->avatar_path)) {
+                            $stats['failed']++;
+
+                            continue;
+                        }
+
+                        if ($targetDisk->size($user->avatar_path) !== $sourceSize) {
+                            $targetDisk->delete($user->avatar_path);
+                            $stats['failed']++;
+
+                            continue;
+                        }
+
+                        $user->avatar_storage_root = $targetDbValue;
+                        $user->save();
+
+                        $sourceDisk->delete($user->avatar_path);
+                        $stats['moved']++;
+                    }
+                });
+        }
+
         return $stats;
     }
 
@@ -347,6 +410,19 @@ class HubStorageService
 
         if (Schema::hasTable('forum_attachments')) {
             $count += $apply(ForumAttachment::query())->count();
+        }
+
+        if (Schema::hasTable('users') && Schema::hasColumn('users', 'avatar_path') && Schema::hasColumn('users', 'avatar_storage_root')) {
+            $avatarQuery = User::query()->whereNotNull('avatar_path')->where('avatar_path', '!=', '');
+            if ($isTargetDefault) {
+                $avatarQuery->whereNotNull('avatar_storage_root')->where('avatar_storage_root', '!=', '');
+            } else {
+                $avatarQuery->where(function ($q) use ($target) {
+                    $q->whereNull('avatar_storage_root')
+                        ->orWhere('avatar_storage_root', '!=', $target);
+                });
+            }
+            $count += $avatarQuery->count();
         }
 
         return $count;

@@ -7,6 +7,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DriveController;
+use App\Http\Controllers\AvatarController;
 use App\Http\Controllers\ForumController;
 use App\Http\Controllers\MountedDirectoryController;
 use App\Models\IpAccessLog;
@@ -32,9 +33,13 @@ Route::middleware('guest')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'destroy'])->name('logout');
 
+    Route::get('/users/{user}/avatar', [AvatarController::class, 'show'])->name('users.avatar');
+
     Route::prefix('settings')->name('settings.')->group(function () {
         Route::get('/', [SettingsController::class, 'index'])->name('index');
         Route::patch('/profile', [SettingsController::class, 'updateProfile'])->name('profile.update');
+        Route::post('/avatar', [SettingsController::class, 'updateAvatar'])->name('avatar.update');
+        Route::delete('/avatar', [SettingsController::class, 'destroyAvatar'])->name('avatar.destroy');
         Route::put('/password', [SettingsController::class, 'updatePassword'])->name('password.update');
         Route::delete('/sessions/{sessionId}', [SettingsController::class, 'destroySession'])
             ->where('sessionId', '[A-Za-z0-9_-]+')

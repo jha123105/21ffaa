@@ -57,7 +57,7 @@ class ForumController extends Controller
         $threads = ForumThread::query()
             ->with([
                 'category:id,name,slug,color,admin_only_threads',
-                'author:id,name',
+                'author:id,name,avatar_path,avatar_updated_at',
                 'author.roles:id,name',
             ])
             ->withCount(['posts', 'allAttachments as attachments_count'])
@@ -93,6 +93,7 @@ class ForumController extends Controller
                         'color' => $thread->category->color,
                     ] : null,
                     'author_name' => $thread->author?->name ?? 'Deleted User',
+                    'author_avatar_url' => $thread->author?->avatarUrl(),
                     'author_role' => $authorRole,
                     'author_role_label' => $authorRole ? (UserRole::tryFrom($authorRole)?->label() ?? 'Member') : null,
                     'created_at_human' => $thread->created_at?->diffForHumans(),
@@ -124,14 +125,14 @@ class ForumController extends Controller
 
         $thread->load([
             'category:id,name,slug,color,admin_only_threads',
-            'author:id,name',
+            'author:id,name,avatar_path,avatar_updated_at',
             'author.roles:id,name',
             'attachments' => fn ($query) => $query->orderBy('id'),
         ]);
 
         $posts = $thread->posts()
             ->with([
-                'author:id,name',
+                'author:id,name,avatar_path,avatar_updated_at',
                 'author.roles:id,name',
                 'attachments' => fn ($query) => $query->orderBy('id'),
             ])
@@ -147,6 +148,7 @@ class ForumController extends Controller
                     'id' => $post->id,
                     'body' => $post->body,
                     'author_name' => $post->author?->name ?? 'Deleted User',
+                    'author_avatar_url' => $post->author?->avatarUrl(),
                     'author_role' => $authorRole,
                     'author_role_label' => $authorRole ? (UserRole::tryFrom($authorRole)?->label() ?? 'Member') : null,
                     'is_edited' => $post->edited_at !== null,
@@ -187,6 +189,7 @@ class ForumController extends Controller
                     'color' => $thread->category->color,
                 ] : null,
                 'author_name' => $thread->author?->name ?? 'Deleted User',
+                'author_avatar_url' => $thread->author?->avatarUrl(),
                 'author_role' => $threadAuthorRole,
                 'author_role_label' => $threadAuthorRole ? (UserRole::tryFrom($threadAuthorRole)?->label() ?? 'Member') : null,
                 'created_at_human' => $thread->created_at?->diffForHumans(),

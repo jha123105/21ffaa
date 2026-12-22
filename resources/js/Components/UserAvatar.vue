@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 const props = defineProps({
     name: {
@@ -10,10 +10,20 @@ const props = defineProps({
         type: String,
         default: '',
     },
+    src: {
+        type: String,
+        default: '',
+    },
     size: {
         type: String,
-        default: 'md', // xs | sm | md | lg
+        default: 'md', // xs | sm | md | lg | xl
     },
+});
+
+const imgFailed = ref(false);
+
+watch(() => props.src, () => {
+    imgFailed.value = false;
 });
 
 const palettes = [
@@ -43,18 +53,38 @@ const initials = computed(() => {
     return (parts[0]?.[0] ?? 'G').toUpperCase();
 });
 
-const sizeClass = computed(() => {
-    if (props.size === 'xs') return 'h-6 w-6 text-xs';
-    if (props.size === 'sm') return 'h-8 w-8 text-xs';
-    if (props.size === 'lg') return 'h-11 w-11 text-sm';
-    return 'h-9 w-9 text-xs';
+const dimClass = computed(() => {
+    if (props.size === 'xs') return 'h-6 w-6';
+    if (props.size === 'sm') return 'h-8 w-8';
+    if (props.size === 'lg') return 'h-11 w-11';
+    if (props.size === 'xl') return 'h-20 w-20';
+    return 'h-9 w-9';
 });
+
+const textClass = computed(() => {
+    if (props.size === 'lg') return 'text-sm';
+    if (props.size === 'xl') return 'text-xl';
+    return 'text-xs';
+});
+
+const showImage = computed(() => Boolean(props.src) && !imgFailed.value);
 </script>
 
 <template>
+    <img
+        v-if="showImage"
+        :src="src"
+        alt=""
+        loading="lazy"
+        class="inline-block shrink-0 select-none rounded-full bg-surface-muted object-cover"
+        :class="dimClass"
+        aria-hidden="true"
+        @error="imgFailed = true"
+    />
     <span
+        v-else
         class="inline-flex shrink-0 select-none items-center justify-center rounded-full font-bold tracking-tight"
-        :class="[sizeClass, colorClass]"
+        :class="[dimClass, textClass, colorClass]"
         aria-hidden="true"
     >
         {{ initials }}

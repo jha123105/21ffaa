@@ -49,7 +49,7 @@ class ChatController extends Controller
 
         $globalLatest = ChatMessage::query()
             ->whereNull('conversation_id')
-            ->with(['author:id,name', 'attachments'])
+            ->with(['author:id,name,avatar_path,avatar_updated_at', 'attachments'])
             ->orderByDesc('id')
             ->first();
 
@@ -65,7 +65,7 @@ class ChatController extends Controller
         $conversationsCollection = ChatConversation::query()
             ->whereHas('participants', fn ($q) => $q->where('users.id', $user->id))
             ->with([
-                'participants:id,name,username',
+                'participants:id,name,username,avatar_path,avatar_updated_at',
                 'participants.roles:id,name',
                 'latestMessage.author:id,name',
                 'latestMessage.attachments',
@@ -93,7 +93,7 @@ class ChatController extends Controller
         if ($activeConversation) {
             $this->markConversationReadInternal($activeConversation, $user);
             $activeConversation->load([
-                'participants:id,name,username',
+                'participants:id,name,username,avatar_path,avatar_updated_at',
                 'participants.roles:id,name',
                 'latestMessage.author:id,name',
                 'latestMessage.attachments',
@@ -115,7 +115,7 @@ class ChatController extends Controller
             ->whereKeyNot($user->id)
             ->with('roles:id,name')
             ->orderBy('name')
-            ->get(['id', 'name', 'username'])
+            ->get(['id', 'name', 'username', 'avatar_path', 'avatar_updated_at'])
             ->map(function (User $member) {
                 $role = $member->roles->first()?->name ?? UserRole::User->value;
 
@@ -123,6 +123,7 @@ class ChatController extends Controller
                     'id' => $member->id,
                     'name' => $member->name,
                     'username' => $member->username,
+                    'avatar_url' => $member->avatarUrl(),
                     'role_label' => UserRole::tryFrom((string) $role)?->label() ?? 'Member',
                 ];
             })
@@ -206,7 +207,7 @@ class ChatController extends Controller
         $this->ensureParticipant($conversation, $user);
 
         $conversation->load([
-            'participants:id,name,username',
+            'participants:id,name,username,avatar_path,avatar_updated_at',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
             'latestMessage.attachments',
@@ -258,7 +259,7 @@ class ChatController extends Controller
 
         $conversation->participants()->syncWithoutDetaching([$user->id, $targetId]);
         $conversation->load([
-            'participants:id,name,username',
+            'participants:id,name,username,avatar_path,avatar_updated_at',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
             'latestMessage.attachments',
@@ -310,7 +311,7 @@ class ChatController extends Controller
         });
 
         $conversation->load([
-            'participants:id,name,username',
+            'participants:id,name,username,avatar_path,avatar_updated_at',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
             'latestMessage.attachments',
@@ -344,7 +345,7 @@ class ChatController extends Controller
 
         $conversation->update(['name' => $validated['name']]);
         $conversation->load([
-            'participants:id,name,username',
+            'participants:id,name,username,avatar_path,avatar_updated_at',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
             'latestMessage.attachments',
@@ -375,7 +376,7 @@ class ChatController extends Controller
 
         $conversation->participants()->syncWithoutDetaching(array_map('intval', $validated['user_ids']));
         $conversation->load([
-            'participants:id,name,username',
+            'participants:id,name,username,avatar_path,avatar_updated_at',
             'participants.roles:id,name',
             'latestMessage.author:id,name',
             'latestMessage.attachments',
@@ -566,7 +567,7 @@ class ChatController extends Controller
         $recipientIds = $conversation ? $this->participantIds($conversation) : null;
 
         $message->load([
-            'author:id,name',
+            'author:id,name,avatar_path,avatar_updated_at',
             'author.roles:id,name',
             'replyTo:id,user_id,body',
             'replyTo.author:id,name',
@@ -616,7 +617,7 @@ class ChatController extends Controller
         ]);
 
         $chatMessage->load([
-            'author:id,name',
+            'author:id,name,avatar_path,avatar_updated_at',
             'author.roles:id,name',
             'replyTo:id,user_id,body',
             'replyTo.author:id,name',
@@ -923,7 +924,7 @@ class ChatController extends Controller
     {
         $query = ChatMessage::query()
             ->with([
-                'author:id,name',
+                'author:id,name,avatar_path,avatar_updated_at',
                 'author.roles:id,name',
                 'replyTo:id,user_id,body',
                 'replyTo.author:id,name',
@@ -1022,6 +1023,7 @@ class ChatController extends Controller
                 'id' => $member->id,
                 'name' => $member->name,
                 'username' => $member->username,
+                'avatar_url' => $member->avatarUrl(),
                 'role_label' => UserRole::tryFrom((string) $role)?->label() ?? 'Member',
                 'last_read_message_id' => $member->pivot?->last_read_message_id !== null
                     ? (int) $member->pivot->last_read_message_id
@@ -1053,6 +1055,9 @@ class ChatController extends Controller
             'avatar_seed' => $isDirect
                 ? (string) ($other['id'] ?? $conversation->id)
                 : "group-{$conversation->id}",
+            'avatar_url' => $isDirect
+                ? ($other['avatar_url'] ?? null)
+                : null,
             'other_user_id' => $other['id'] ?? null,
             'other_user_role_label' => $other['role_label'] ?? null,
             'created_by' => $conversation->created_by ? (int) $conversation->created_by : null,
@@ -1111,6 +1116,7 @@ class ChatController extends Controller
             'conversation_id' => $message->conversation_id,
             'user_id' => $message->user_id,
             'author_name' => $message->author?->name ?? 'Deleted User',
+            'author_avatar_url' => $message->author?->avatarUrl(),
             'author_role' => $authorRole,
             'author_role_label' => $authorRole ? (UserRole::tryFrom($authorRole)?->label() ?? 'Member') : null,
             'body' => $message->body,

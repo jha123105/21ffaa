@@ -49,6 +49,7 @@ class HandleInertiaRequests extends Middleware
                     'id' => $user->id,
                     'name' => $user->name,
                     'username' => $user->username,
+                    'avatar_url' => $user->avatarUrl(),
                     'roles' => $roles,
                     'primaryRole' => $primaryRole,
                     'roleLabel' => UserRole::tryFrom((string) $primaryRole)?->label() ?? 'Member',

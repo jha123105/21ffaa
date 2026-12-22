@@ -197,7 +197,7 @@ onMounted(() => {
                     <!-- Desktop: Avatar + 3-dots account menu -->
                     <div class="hidden items-center gap-1 lg:flex">
                         <Link href="/settings" class="rounded-full" :title="user?.name">
-                            <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" size="xs" />
+                            <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" :src="user?.avatar_url ?? ''" size="xs" />
                         </Link>
                         <ActionMenu :items="desktopAccountItems" label="Account menu" />
                     </div>
@@ -209,7 +209,7 @@ onMounted(() => {
                         class="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ring-line transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
                         aria-label="Open account menu"
                     >
-                        <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" size="sm" />
+                        <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" :src="user?.avatar_url ?? ''" size="sm" />
                     </button>
                 </div>
             </div>
@@ -370,7 +370,7 @@ onMounted(() => {
                 <div class="mx-auto mb-3 h-1 w-10 rounded-full bg-line" />
 
                 <div class="flex items-center gap-3 rounded-md border border-line bg-canvas p-3">
-                    <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" size="md" />
+                    <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" :src="user?.avatar_url ?? ''" size="md" />
                     <div class="min-w-0 flex-1">
                         <p class="truncate text-sm font-semibold text-ink">{{ user?.name }}</p>
                         <p class="truncate font-mono text-xs text-ink-subtle">@{{ user?.username }}</p>

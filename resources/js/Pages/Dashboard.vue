@@ -83,7 +83,7 @@ const fileActions = (file) => [
         <!-- Compact Welcome + Quick Launch Header -->
         <section class="mb-3 rounded-md border border-line bg-surface p-3.5 sm:flex sm:items-center sm:justify-between sm:gap-4">
             <div class="flex min-w-0 items-center gap-3">
-                <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" size="md" class="shrink-0" />
+                <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" size="md" class="shrink-0" :src="user?.avatar_url ?? ''" />
                 <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
                         <h2 class="truncate text-base font-semibold leading-snug text-ink sm:text-lg">

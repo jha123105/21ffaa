@@ -214,7 +214,7 @@ const roleBadgeClass = (role) => {
                     <li v-for="account in users" :key="account.id" class="px-3.5 py-3 hover:bg-surface-muted/40">
                         <div class="flex items-start justify-between gap-2">
                             <div class="flex min-w-0 items-center gap-2.5">
-                                <UserAvatar :name="account.name" :seed="account.username" size="sm" class="shrink-0" />
+                                <UserAvatar :name="account.name" :seed="account.username" :src="account.avatar_url ?? ''" size="sm" class="shrink-0" />
                                 <div class="min-w-0">
                                     <p class="truncate text-sm font-semibold text-ink">
                                         {{ account.name }}
@@ -264,7 +264,7 @@ const roleBadgeClass = (role) => {
                             <tr v-for="account in users" :key="account.id" class="hover:bg-surface-muted/40">
                                 <td class="px-4 py-2.5">
                                     <div class="flex items-center gap-2.5">
-                                        <UserAvatar :name="account.name" :seed="account.username" size="xs" />
+                                        <UserAvatar :name="account.name" :seed="account.username" :src="account.avatar_url ?? ''" size="xs" />
                                         <div class="min-w-0">
                                             <p class="truncate font-semibold text-ink">
                                                 {{ account.name }}

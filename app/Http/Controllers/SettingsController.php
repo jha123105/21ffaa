@@ -7,11 +7,13 @@ use App\Models\ChatAttachment;
 use App\Models\DriveFile;
 use App\Models\MountedDirectory;
 use App\Models\Setting;
+use App\Services\AvatarService;
 use App\Services\DriveThumbnailService;
 use App\Services\HubStorageService;
 use App\Services\MountedDirectoryService;
 use App\Support\UploadLimits;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -63,6 +65,8 @@ class SettingsController extends Controller
                 'role_label' => UserRole::tryFrom((string) ($user->getRoleNames()->first() ?? 'user'))?->label() ?? 'Member',
                 'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
                 'joined_at' => $user->created_at?->format('M j, Y'),
+                'avatar_url' => $user->avatarUrl(),
+                'max_avatar_label' => UploadLimits::formatBytes(min(10 * 1024 * 1024, max(256 * 1024, UploadLimits::effectiveMaxBytes()))),
             ],
             'hubSettings' => $isSuperAdmin ? [
                 'app_name' => (string) (Setting::getValue('app_name', config('app.name', 'Cavern of Gianne')) ?? ''),
@@ -113,6 +117,65 @@ class SettingsController extends Controller
                 'client_ip' => $request->ip(),
             ] : null,
         ]);
+    }
+
+    public function updateAvatar(Request $request, HubStorageService $storage, AvatarService $avatars): RedirectResponse
+    {
+        $maxBytes = min(10 * 1024 * 1024, max(256 * 1024, UploadLimits::effectiveMaxBytes()));
+        $maxKb = (int) max(1, floor($maxBytes / 1024));
+        $maxLabel = UploadLimits::formatBytes($maxBytes);
+
+        $validated = $request->validate(
+            [
+                'avatar' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,webp,gif', "max:{$maxKb}"],
+            ],
+            [
+                'avatar.required' => 'Choose an image file to upload.',
+                'avatar.image' => 'Profile picture must be a valid JPG, PNG, WebP, or GIF image.',
+                'avatar.mimes' => 'Profile picture must be a JPG, PNG, WebP, or GIF image.',
+                'avatar.max' => "Profile picture must be {$maxLabel} or smaller.",
+                'avatar.uploaded' => "Upload failed (max {$maxLabel}).",
+            ]
+        );
+
+        /** @var UploadedFile $file */
+        $file = $validated['avatar'];
+        $user = $request->user();
+        $oldRoot = $user->avatar_storage_root;
+        $oldPath = $user->avatar_path;
+
+        try {
+            $stored = $avatars->processAndStore($file, $storage);
+        } catch (\RuntimeException $e) {
+            return back()->withErrors(['avatar' => $e->getMessage()]);
+        }
+
+        $user->avatar_path = $stored['avatar_path'];
+        $user->avatar_storage_root = $stored['avatar_storage_root'];
+        $user->avatar_updated_at = now();
+        $user->save();
+
+        if ($oldPath && $oldPath !== $stored['avatar_path']) {
+            $avatars->delete($storage, $oldRoot, $oldPath);
+        }
+
+        return back()->with('success', 'Profile picture updated.');
+    }
+
+    public function destroyAvatar(Request $request, HubStorageService $storage, AvatarService $avatars): RedirectResponse
+    {
+        $user = $request->user();
+        $oldRoot = $user->avatar_storage_root;
+        $oldPath = $user->avatar_path;
+
+        $user->avatar_path = null;
+        $user->avatar_storage_root = null;
+        $user->avatar_updated_at = null;
+        $user->save();
+
+        $avatars->delete($storage, $oldRoot, $oldPath);
+
+        return back()->with('success', 'Profile picture removed.');
     }
 
     public function updateProfile(Request $request): RedirectResponse
