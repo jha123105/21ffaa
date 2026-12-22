@@ -170,6 +170,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/threads/{thread}/posts', [ForumController::class, 'storePost'])->name('posts.store');
         Route::patch('/posts/{post}', [ForumController::class, 'updatePost'])->name('posts.update');
         Route::delete('/posts/{post}', [ForumController::class, 'destroyPost'])->name('posts.destroy');
+
+        Route::get('/attachments/{attachment}/download', [ForumController::class, 'downloadAttachment'])->name('attachments.download');
+        Route::get('/attachments/{attachment}/preview', [ForumController::class, 'previewAttachment'])->name('attachments.preview');
+        Route::delete('/attachments/{attachment}', [ForumController::class, 'destroyAttachment'])->name('attachments.destroy');
     });
 
     Route::prefix('chat')->name('chat.')->group(function () {

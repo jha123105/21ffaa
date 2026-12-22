@@ -43,4 +43,14 @@ class ForumThread extends Model
     {
         return $this->hasMany(ForumPost::class, 'thread_id');
     }
+
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(ForumAttachment::class, 'thread_id')->whereNull('post_id');
+    }
+
+    public function allAttachments(): HasMany
+    {
+        return $this->hasMany(ForumAttachment::class, 'thread_id');
+    }
 }

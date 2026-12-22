@@ -206,10 +206,10 @@ onMounted(() => {
                     <button
                         type="button"
                         @click="accountSheetOpen = true"
-                        class="rounded-full p-0.5 ring-1 ring-line lg:hidden"
+                        class="inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ring-line transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
                         aria-label="Open account menu"
                     >
-                        <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" size="xs" />
+                        <UserAvatar :name="user?.name ?? 'G'" :seed="user?.username ?? ''" size="sm" />
                     </button>
                 </div>
             </div>

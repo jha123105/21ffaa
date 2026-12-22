@@ -3,6 +3,8 @@ import { ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import ForumAttachmentPicker from '@/Components/ForumAttachmentPicker.vue';
+import ForumAttachments from '@/Components/ForumAttachments.vue';
 import UserAvatar from '@/Components/UserAvatar.vue';
 import { useConfirm } from '@/composables/useConfirm';
 
@@ -16,19 +18,33 @@ const props = defineProps({
     categories: Array,
     thread: Object,
     posts: Object,
+    maxAttachments: { type: Number, default: 10 },
+    maxUploadBytes: { type: Number, default: 0 },
+    maxUploadLabel: { type: String, default: '50 MB' },
+    maxRequestBytes: { type: Number, default: null },
+    maxRequestLabel: { type: String, default: null },
 });
 
 const editingThread = ref(false);
 const editingPostId = ref(null);
 
 const threadForm = useForm({
+    _method: 'patch',
     title: props.thread.title,
     body: props.thread.body,
     category_id: props.thread.category_id,
+    attachments: [],
 });
 
-const replyForm = useForm({ body: '' });
-const editPostForm = useForm({ body: '' });
+const replyForm = useForm({ body: '', attachments: [] });
+const editPostForm = useForm({ _method: 'patch', body: '', attachments: [] });
+
+const firstAttachmentError = (errors) => {
+    if (!errors) return '';
+    if (errors.attachments) return errors.attachments;
+    const key = Object.keys(errors).find((k) => k.startsWith('attachments.'));
+    return key ? errors[key] : '';
+};
 
 const colorBadgeClasses = {
     emerald: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800/60',
@@ -43,16 +59,22 @@ const categoryClass = (color) => colorBadgeClasses[color] ?? colorBadgeClasses.s
 
 const startEditThread = () => {
     threadForm.clearErrors();
+    threadForm._method = 'patch';
     threadForm.title = props.thread.title;
     threadForm.body = props.thread.body;
     threadForm.category_id = props.thread.category_id;
+    threadForm.attachments = [];
     editingThread.value = true;
 };
 
 const submitEditThread = () => {
-    threadForm.patch(`/forum/threads/${props.thread.id}`, {
+    threadForm.post(`/forum/threads/${props.thread.id}`, {
+        forceFormData: true,
         preserveScroll: true,
-        onSuccess: () => { editingThread.value = false; },
+        onSuccess: () => {
+            editingThread.value = false;
+            threadForm.attachments = [];
+        },
     });
 };
 
@@ -80,24 +102,46 @@ const threadMenuItems = () => [
 
 const submitReply = () => {
     replyForm.post(`/forum/threads/${props.thread.id}/posts`, {
+        forceFormData: true,
         preserveScroll: true,
-        onSuccess: () => replyForm.reset('body'),
+        onSuccess: () => {
+            replyForm.reset('body');
+            replyForm.attachments = [];
+        },
     });
 };
 
 const startEditPost = (post) => {
     editingPostId.value = post.id;
     editPostForm.clearErrors();
+    editPostForm._method = 'patch';
     editPostForm.body = post.body;
+    editPostForm.attachments = [];
 };
 
 const submitEditPost = (postId) => {
-    editPostForm.patch(`/forum/posts/${postId}`, {
+    editPostForm.post(`/forum/posts/${postId}`, {
+        forceFormData: true,
         preserveScroll: true,
         onSuccess: () => {
             editingPostId.value = null;
             editPostForm.reset('body');
+            editPostForm.attachments = [];
         },
+    });
+};
+
+const removeAttachment = async (attachment) => {
+    const ok = await confirm({
+        title: 'Remove attachment?',
+        message: `Delete "${attachment.original_name}" permanently? This cannot be undone.`,
+        confirmText: 'Remove',
+        variant: 'danger',
+    });
+    if (!ok) return;
+    router.delete(`/forum/attachments/${attachment.id}`, {
+        preserveScroll: true,
+        preserveState: true,
     });
 };
 
@@ -190,12 +234,33 @@ const cleanPageLabel = (label) =>
                     </select>
                 </div>
                 <input v-model="threadForm.title" type="text" required class="block w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-base sm:text-sm text-ink outline-none focus:border-link" />
+                <p v-if="threadForm.errors.title" class="text-xs text-danger">{{ threadForm.errors.title }}</p>
                 <textarea v-model="threadForm.body" rows="5" required class="block w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-base sm:text-sm text-ink outline-none focus:border-link" />
+                <p v-if="threadForm.errors.body" class="text-xs text-danger">{{ threadForm.errors.body }}</p>
+                <ForumAttachmentPicker
+                    v-model="threadForm.attachments"
+                    :max-attachments="maxAttachments"
+                    :max-upload-bytes="maxUploadBytes"
+                    :max-upload-label="maxUploadLabel"
+                    :max-request-bytes="maxRequestBytes"
+                    :max-request-label="maxRequestLabel"
+                    :existing-count="(thread.attachments || []).length"
+                    :error="firstAttachmentError(threadForm.errors)"
+                    button-label="Add files"
+                />
                 <div class="flex justify-end gap-2">
                     <button type="button" @click="editingThread = false" class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-sm font-medium text-ink">Cancel</button>
-                    <button type="submit" :disabled="threadForm.processing" class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover">Update</button>
+                    <button type="submit" :disabled="threadForm.processing" class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60">
+                        {{ threadForm.processing ? (threadForm.progress ? `Saving ${threadForm.progress.percentage}%` : 'Saving…') : 'Update' }}
+                    </button>
                 </div>
             </form>
+
+            <ForumAttachments
+                :attachments="thread.attachments || []"
+                :can-remove="editingThread"
+                @remove="removeAttachment"
+            />
         </article>
 
         <!-- Replies Timeline -->
@@ -225,11 +290,31 @@ const cleanPageLabel = (label) =>
 
                 <form v-else @submit.prevent="submitEditPost(post.id)" class="space-y-2 p-4">
                     <textarea v-model="editPostForm.body" rows="4" required class="block w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-base sm:text-sm text-ink outline-none focus:border-link" />
+                    <p v-if="editPostForm.errors.body" class="text-xs text-danger">{{ editPostForm.errors.body }}</p>
+                    <ForumAttachmentPicker
+                        v-model="editPostForm.attachments"
+                        :max-attachments="maxAttachments"
+                        :max-upload-bytes="maxUploadBytes"
+                        :max-upload-label="maxUploadLabel"
+                        :max-request-bytes="maxRequestBytes"
+                        :max-request-label="maxRequestLabel"
+                        :existing-count="(post.attachments || []).length"
+                        :error="firstAttachmentError(editPostForm.errors)"
+                        button-label="Add files"
+                    />
                     <div class="flex justify-end gap-2">
                         <button type="button" @click="editingPostId = null" class="rounded-md border border-line bg-btn-bg px-3 py-1 text-sm font-medium text-ink">Cancel</button>
-                        <button type="submit" :disabled="editPostForm.processing" class="rounded-md bg-accent px-3.5 py-1 text-sm font-semibold text-on-accent hover:bg-accent-hover">Save</button>
+                        <button type="submit" :disabled="editPostForm.processing" class="rounded-md bg-accent px-3.5 py-1 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60">
+                            {{ editPostForm.processing ? (editPostForm.progress ? `Saving ${editPostForm.progress.percentage}%` : 'Saving…') : 'Save' }}
+                        </button>
                     </div>
                 </form>
+
+                <ForumAttachments
+                    :attachments="post.attachments || []"
+                    :can-remove="editingPostId === post.id"
+                    @remove="removeAttachment"
+                />
             </article>
 
             <div v-if="posts.last_page > 1" class="flex flex-wrap justify-end gap-1 text-xs">
@@ -264,11 +349,20 @@ const cleanPageLabel = (label) =>
                     class="block w-full rounded-md border border-line bg-canvas px-3 py-2 text-base text-ink outline-none focus:border-link sm:text-sm"
                 />
                 <p v-if="replyForm.errors.body" class="text-xs text-danger">{{ replyForm.errors.body }}</p>
+                <ForumAttachmentPicker
+                    v-model="replyForm.attachments"
+                    :max-attachments="maxAttachments"
+                    :max-upload-bytes="maxUploadBytes"
+                    :max-upload-label="maxUploadLabel"
+                    :max-request-bytes="maxRequestBytes"
+                    :max-request-label="maxRequestLabel"
+                    :error="firstAttachmentError(replyForm.errors)"
+                />
                 <div class="flex items-center justify-between">
                     <span v-if="thread.is_locked && canModerate" class="text-xs text-amber-700 dark:text-amber-300">Moderator override</span>
                     <span v-else />
                     <button type="submit" :disabled="replyForm.processing" class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60">
-                        {{ replyForm.processing ? 'Posting…' : 'Comment' }}
+                        {{ replyForm.processing ? (replyForm.progress ? `Posting ${replyForm.progress.percentage}%` : 'Posting…') : 'Comment' }}
                     </button>
                 </div>
             </form>

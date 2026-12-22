@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import ForumAttachmentPicker from '@/Components/ForumAttachmentPicker.vue';
 import UserAvatar from '@/Components/UserAvatar.vue';
 import { useConfirm } from '@/composables/useConfirm';
 
@@ -18,6 +19,11 @@ const props = defineProps({
     postableCategories: Array,
     threads: Object,
     colorOptions: Array,
+    maxAttachments: { type: Number, default: 10 },
+    maxUploadBytes: { type: Number, default: 0 },
+    maxUploadLabel: { type: String, default: '50 MB' },
+    maxRequestBytes: { type: Number, default: null },
+    maxRequestLabel: { type: String, default: null },
 });
 
 const searchInput = ref(props.search ?? '');
@@ -30,7 +36,15 @@ const threadForm = useForm({
     title: '',
     body: '',
     is_pinned: false,
+    attachments: [],
 });
+
+const firstAttachmentError = (errors) => {
+    if (!errors) return '';
+    if (errors.attachments) return errors.attachments;
+    const key = Object.keys(errors).find((k) => k.startsWith('attachments.'));
+    return key ? errors[key] : '';
+};
 
 const categoryForm = useForm({
     name: '',
@@ -75,14 +89,17 @@ const openNewThread = () => {
             ? props.activeCategory.id
             : props.postableCategories[0]?.id ?? '';
     threadForm.category_id = preferred;
+    threadForm.attachments = [];
     showNewThreadModal.value = true;
 };
 
 const submitThread = () => {
     threadForm.post('/forum/threads', {
+        forceFormData: true,
         onSuccess: () => {
             showNewThreadModal.value = false;
             threadForm.reset();
+            threadForm.attachments = [];
         },
     });
 };
@@ -337,9 +354,21 @@ const cleanPageLabel = (label) =>
 
                         <!-- Replies & Activity Footer -->
                         <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-subtle">
-                            <span class="rounded-full border border-line bg-canvas-inset px-2 py-0.5 font-medium text-ink-muted">
-                                {{ thread.posts_count }} {{ thread.posts_count === 1 ? 'reply' : 'replies' }}
-                            </span>
+                            <div class="flex items-center gap-1.5">
+                                <span class="rounded-full border border-line bg-canvas-inset px-2 py-0.5 font-medium text-ink-muted">
+                                    {{ thread.posts_count }} {{ thread.posts_count === 1 ? 'reply' : 'replies' }}
+                                </span>
+                                <span
+                                    v-if="thread.attachments_count > 0"
+                                    class="inline-flex items-center gap-1 rounded-full border border-line bg-canvas-inset px-2 py-0.5 font-medium text-ink-muted"
+                                    :title="`${thread.attachments_count} attachment${thread.attachments_count === 1 ? '' : 's'}`"
+                                >
+                                    <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13" />
+                                    </svg>
+                                    {{ thread.attachments_count }}
+                                </span>
+                            </div>
                             <span class="whitespace-nowrap" :title="thread.last_activity_full">
                                 Active {{ thread.last_activity_human }}
                             </span>
@@ -406,6 +435,16 @@ const cleanPageLabel = (label) =>
                                             by <strong class="font-medium text-ink-muted">{{ thread.author_name }}</strong>
                                         </span>
                                         <span v-if="thread.is_edited" class="italic">(edited)</span>
+                                        <span
+                                            v-if="thread.attachments_count > 0"
+                                            class="inline-flex items-center gap-0.5 whitespace-nowrap text-ink-muted"
+                                            :title="`${thread.attachments_count} attachment${thread.attachments_count === 1 ? '' : 's'}`"
+                                        >
+                                            <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                                <path stroke-linecap="round" stroke-linejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13" />
+                                            </svg>
+                                            {{ thread.attachments_count }}
+                                        </span>
                                     </div>
                                 </td>
                                 <td class="whitespace-nowrap px-3 py-3 text-center font-medium text-ink-muted">
@@ -474,6 +513,15 @@ const cleanPageLabel = (label) =>
                         <textarea v-model="threadForm.body" rows="6" required placeholder="Leave a message…" class="mt-1 block w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-base text-ink outline-none focus:border-link sm:text-sm" />
                         <p v-if="threadForm.errors.body" class="mt-1 text-xs text-danger">{{ threadForm.errors.body }}</p>
                     </div>
+                    <ForumAttachmentPicker
+                        v-model="threadForm.attachments"
+                        :max-attachments="maxAttachments"
+                        :max-upload-bytes="maxUploadBytes"
+                        :max-upload-label="maxUploadLabel"
+                        :max-request-bytes="maxRequestBytes"
+                        :max-request-label="maxRequestLabel"
+                        :error="firstAttachmentError(threadForm.errors)"
+                    />
                     <label v-if="canModerate" class="flex items-center gap-2 text-sm text-ink-muted">
                         <input v-model="threadForm.is_pinned" type="checkbox" class="rounded border-line text-accent focus:ring-accent" />
                         Pin to top
@@ -481,7 +529,7 @@ const cleanPageLabel = (label) =>
                     <div class="flex justify-end gap-2 border-t border-line pt-3">
                         <button type="button" @click="showNewThreadModal = false" class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-sm font-medium text-ink">Cancel</button>
                         <button type="submit" :disabled="threadForm.processing" class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60">
-                            {{ threadForm.processing ? 'Publishing…' : 'Submit thread' }}
+                            {{ threadForm.processing ? (threadForm.progress ? `Publishing ${threadForm.progress.percentage}%` : 'Publishing…') : 'Submit thread' }}
                         </button>
                     </div>
                 </form>

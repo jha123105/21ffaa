@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ChatAttachment;
 use App\Models\DriveFile;
+use App\Models\ForumAttachment;
 use App\Models\Setting;
 use Illuminate\Contracts\Filesystem\Filesystem;
 use Illuminate\Http\UploadedFile;
@@ -193,7 +194,7 @@ class HubStorageService
             ];
         }
 
-        foreach (['', '/drive', '/chat'] as $suffix) {
+        foreach (['', '/drive', '/chat', '/forum'] as $suffix) {
             $dir = $resolved.$suffix;
             if (! is_dir($dir) && ! @mkdir($dir, 0700, true) && ! is_dir($dir)) {
                 return [
@@ -204,7 +205,7 @@ class HubStorageService
         }
 
         // Verify real write capability (is_writable can be unreliable on some mounts/ACLs)
-        foreach (['/drive', '/chat'] as $suffix) {
+        foreach (['/drive', '/chat', '/forum'] as $suffix) {
             $probe = $resolved.$suffix.'/.gog_write_test_'.Str::random(12);
             $wrote = @file_put_contents($probe, 'ok');
             if ($wrote === false) {
@@ -308,6 +309,14 @@ class HubStorageService
             });
         }
 
+        if (Schema::hasTable('forum_attachments')) {
+            ForumAttachment::query()->orderBy('id')->chunkById(100, function ($rows) use ($moveRecord) {
+                foreach ($rows as $attachment) {
+                    $moveRecord($attachment);
+                }
+            });
+        }
+
         return $stats;
     }
 
@@ -334,6 +343,10 @@ class HubStorageService
 
         if (Schema::hasTable('chat_attachments')) {
             $count += $apply(ChatAttachment::query())->count();
+        }
+
+        if (Schema::hasTable('forum_attachments')) {
+            $count += $apply(ForumAttachment::query())->count();
         }
 
         return $count;

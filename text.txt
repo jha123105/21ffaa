@@ -1,577 +1,1474 @@
+yushie@Samsung:/opt/lampp/htdocs/gog$ 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 yushie@Samsung:/opt/lampp/htdocs/gog$ cd /opt/lampp/htdocs/gog
 
-echo "=== 1-80 (props & state) ==="
-nl -ba resources/js/Pages/Chat/Index.vue | sed -n '1,80p'
-echo "=== 305-345 (attachment helpers) ==="
-nl -ba resources/js/Pages/Chat/Index.vue | sed -n '305,345p'
-echo "=== 518-580 (staged attachment helpers) ==="
-nl -ba resources/js/Pages/Chat/Index.vue | sed -n '518,580p'
-echo "=== 825-932 (upload XHR + sendMessage) ==="
-nl -ba resources/js/Pages/Chat/Index.vue | sed -n '825,932p'
-echo "=== 1805-1900 (message attachment cards) ==="
-nl -ba resources/js/Pages/Chat/Index.vue | sed -n '1805,1900p'
-echo "=== 1938-2025 (composer & staged strip) ==="
-nl -ba resources/js/Pages/Chat/Index.vue | sed -n '1938,2025p'
-echo "=== 2285-2355 (preview modal) ==="
-nl -ba resources/js/Pages/Chat/Index.vue | sed -n '2285,2355p'
-echo "=== LIBREOFFICE SNAP CHECK ==="
-printf "hello\n" > /tmp/lo-test.txt
-/snap/bin/libreoffice --headless --nologo --nofirststartwizard -env:UserInstallation=file:///tmp/lo-prof --convert-to pdf --outdir /tmp /tmp/lo-test.txt && ls -lh /tmp/lo-test.pdf
-rm -rf /tmp/lo-test.txt /tmp/lo-test.pdf /tmp/lo-prof
-=== 1-80 (props & state) ===
-     1	<script setup>
-     2	import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-     3	import { usePage } from '@inertiajs/vue3';
-     4	import ActionMenu from '@/Components/ActionMenu.vue';
-     5	import AppLayout from '@/Layouts/AppLayout.vue';
-     6	import UserAvatar from '@/Components/UserAvatar.vue';
-     7	import { getEcho, readCsrfHeaders } from '@/echo';
-     8	import { useConfirm } from '@/composables/useConfirm';
-     9	
-    10	const { confirm } = useConfirm();
-    11	
-    12	const props = defineProps({
-    13	    globalRoom: Object,
-    14	    conversations: Array,
-    15	    activeConversationKey: { type: String, default: 'global' },
-    16	    autoOpenThread: Boolean,
-    17	    directoryUsers: Array,
-    18	    initialMessages: Array,
-    19	    hasMoreMessages: Boolean,
-    20	    canModerate: Boolean,
-    21	    maxUploadBytes: { type: Number, default: 2 * 1024 * 1024 },
-    22	    maxUploadLabel: { type: String, default: '2 MB' },
-    23	    maxAttachmentsPerMessage: { type: Number, default: 5 },
-    24	    reverbConfigured: Boolean,
-    25	    currentUser: Object,
-    26	});
-    27	
-    28	const page = usePage();
-    29	const chatTopic = computed(() => page.props.hub?.chatTopic ?? '');
-    30	
-    31	const globalMeta = ref({
-    32	    ...(props.globalRoom ?? {
-    33	        key: 'global',
-    34	        id: null,
-    35	        type: 'global',
-    36	        display_name: 'Global Chat',
-    37	        last_message: null,
-    38	        last_message_at_iso: null,
-    39	    }),
-    40	});
-    41	const globalUnreadCount = ref(0);
-    42	
-    43	const conversationList = ref([...(props.conversations ?? [])]);
-    44	const activeKey = ref(props.activeConversationKey || 'global');
-    45	const mobilePane = ref(props.autoOpenThread ? 'thread' : 'list');
-    46	const showInfoPanel = ref(false);
-    47	
-    48	const sidebarSearch = ref('');
-    49	const sidebarFilter = ref('all');
-    50	
-    51	const messages = ref([...(props.initialMessages ?? [])]);
-    52	const hasMore = ref(Boolean(props.hasMoreMessages));
-    53	const loadingThread = ref(false);
-    54	const loadingOlder = ref(false);
-    55	
-    56	const onlineUsers = ref([]);
-    57	const connectionState = ref(props.reverbConfigured ? 'connecting' : 'unconfigured');
-    58	const broadcastWarning = ref('');
-    59	const actionError = ref('');
-    60	
-    61	const draft = ref('');
-    62	const draftsByKey = ref({});
-    63	const pendingByKey = ref({});
-    64	const uploadProgress = ref(null);
-    65	const isDraggingFile = ref(false);
-    66	const sending = ref(false);
-    67	const replyingTo = ref(null);
-    68	
-    69	const previewAttachment = ref(null);
-    70	
-    71	const editingMessageId = ref(null);
-    72	const editBody = ref('');
-    73	const savingEdit = ref(false);
-    74	
-    75	const typingByRoom = ref({});
-    76	let typingCleanupTimer = null;
-    77	let lastWhisperAt = 0;
-    78	let pendingIdCounter = 0;
-    79	
-    80	// New Message / Group Modal
-=== 305-345 (attachment helpers) ===
-   305	
-   306	const attachmentBadgeClass = (att) => {
-   307	    const kind = att.preview_kind;
-   308	    if (kind === 'image') return 'border-accent-line bg-accent-soft text-accent-ink';
-   309	    if (kind === 'pdf') return 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/50 dark:text-rose-300';
-   310	    if (kind === 'video') return 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-300';
-   311	    if (kind === 'audio') return 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300';
-   312	    if (kind === 'text') return 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/50 dark:text-sky-300';
-   313	    return 'border-line bg-canvas-inset text-ink-muted';
-   314	};
-   315	
-   316	const imageAttachments = (msg) =>
-   317	    (msg.attachments ?? []).filter((a) => a.preview_kind === 'image' && a.preview_url);
-   318	
-   319	const nonImageAttachments = (msg) =>
-   320	    (msg.attachments ?? []).filter((a) => !(a.preview_kind === 'image' && a.preview_url));
-   321	
-   322	const summarizeMessageAttachments = (attachments = []) => {
-   323	    if (!attachments.length) return '';
-   324	    const allImages = attachments.every((a) => a.preview_kind === 'image');
-   325	    if (allImages) return attachments.length === 1 ? 'Sent a photo' : `Sent ${attachments.length} photos`;
-   326	    if (attachments.length === 1) return `Sent ${attachments[0].original_name}`;
-   327	    return `Sent ${attachments.length} files`;
-   328	};
-   329	
-   330	const makeExcerpt = (msg) => {
-   331	    const compact = String(msg?.body ?? '').replace(/\s+/g, ' ').trim();
-   332	    if (compact) return compact.length > 80 ? `${compact.slice(0, 77)}…` : compact;
-   333	    return summarizeMessageAttachments(msg?.attachments ?? []) || 'Attachment';
-   334	};
-   335	
-   336	const replyPreviewText = (msg) => {
-   337	    const compact = String(msg?.body ?? '').replace(/\s+/g, ' ').trim();
-   338	    return compact || summarizeMessageAttachments(msg?.attachments ?? []) || 'Attachment';
-   339	};
-   340	
-   341	const previewLine = (summary) => {
-   342	    if (!summary) return 'No messages yet';
-   343	    const prefix = Number(summary.user_id) === Number(props.currentUser.id)
-   344	        ? 'You: '
-   345	        : (summary.author_name ? `${summary.author_name}: ` : '');
-=== 518-580 (staged attachment helpers) ===
-   518	// Staged attachment helpers
-   519	const addPendingFiles = (fileList) => {
-   520	    const incoming = Array.from(fileList ?? []);
-   521	    if (!incoming.length) return;
-   522	
-   523	    actionError.value = '';
-   524	    const key = activeKey.value;
-   525	    const existing = [...(pendingByKey.value[key] ?? [])];
-   526	
-   527	    for (const file of incoming) {
-   528	        if (existing.length >= props.maxAttachmentsPerMessage) {
-   529	            actionError.value = `Maximum ${props.maxAttachmentsPerMessage} files per message.`;
-   530	            break;
-   531	        }
-   532	        if (props.maxUploadBytes > 0 && file.size > props.maxUploadBytes) {
-   533	            actionError.value = `"${file.name}" (${formatBytes(file.size)}) exceeds the ${props.maxUploadLabel} server upload limit.`;
-   534	            continue;
-   535	        }
-   536	        const isImage =
-   537	            file.type.startsWith('image/') &&
-   538	            file.type !== 'image/svg+xml' &&
-   539	            !/\.(svgz?|html?|xml)$/i.test(file.name);
-   540	        existing.push({
-   541	            id: `pending-${++pendingIdCounter}`,
-   542	            file,
-   543	            name: file.name || `upload-${pendingIdCounter}`,
-   544	            size: file.size,
-   545	            isImage,
-   546	            previewUrl: isImage ? URL.createObjectURL(file) : null,
-   547	        });
-   548	    }
-   549	
-   550	    pendingByKey.value = { ...pendingByKey.value, [key]: existing };
-   551	};
-   552	
-   553	const onFilePickerChange = (event) => {
-   554	    addPendingFiles(event.target.files);
-   555	    if (event.target) event.target.value = '';
-   556	};
-   557	
-   558	const removePendingFile = (id) => {
-   559	    const key = activeKey.value;
-   560	    const current = pendingByKey.value[key] ?? [];
-   561	    const removed = current.find((item) => item.id === id);
-   562	    if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
-   563	    pendingByKey.value = {
-   564	        ...pendingByKey.value,
-   565	        [key]: current.filter((item) => item.id !== id),
-   566	    };
-   567	};
-   568	
-   569	const clearPendingFilesForKey = (key) => {
-   570	    const current = pendingByKey.value[key] ?? [];
-   571	    current.forEach((item) => {
-   572	        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-   573	    });
-   574	    const next = { ...pendingByKey.value };
-   575	    delete next[key];
-   576	    pendingByKey.value = next;
-   577	};
-   578	
-   579	const onComposerPaste = (event) => {
-   580	    const items = Array.from(event.clipboardData?.items ?? []);
-=== 825-932 (upload XHR + sendMessage) ===
-   825	};
-   826	
-   827	const postFormDataWithProgress = (url, formData) =>
-   828	    new Promise((resolve, reject) => {
-   829	        const xhr = new XMLHttpRequest();
-   830	        xhr.open('POST', url, true);
-   831	        xhr.withCredentials = true;
-   832	
-   833	        const headers = readCsrfHeaders(false);
-   834	        Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
-   835	
-   836	        xhr.upload.onprogress = (event) => {
-   837	            if (event.lengthComputable) {
-   838	                uploadProgress.value = Math.min(100, Math.round((event.loaded / event.total) * 100));
-   839	            }
-   840	        };
-   841	
-   842	        xhr.onload = () => {
-   843	            let data = {};
-   844	            try {
-   845	                data = JSON.parse(xhr.responseText || '{}');
-   846	            } catch {
-   847	                data = {};
-   848	            }
-   849	            if (xhr.status >= 200 && xhr.status < 300) {
-   850	                resolve(data);
-   851	            } else {
-   852	                const msg = xhr.status === 413
-   853	                    ? `Upload too large for server limit (${props.maxUploadLabel}).`
-   854	                    : extractErrorMessage(data, xhr.status);
-   855	                reject(new Error(msg));
-   856	            }
-   857	        };
-   858	
-   859	        xhr.onerror = () => reject(new Error('Network error while uploading attachment(s).'));
-   860	        xhr.send(formData);
-   861	    });
-   862	
-   863	const sendMessage = async () => {
-   864	    const body = draft.value.trim();
-   865	    const keySnapshot = activeKey.value;
-   866	    const filesToSend = [...(pendingByKey.value[keySnapshot] ?? [])];
-   867	
-   868	    if ((!body && !filesToSend.length) || sending.value) return;
-   869	
-   870	    sending.value = true;
-   871	    actionError.value = '';
-   872	    broadcastWarning.value = '';
-   873	
-   874	    const conversationId = keySnapshot === 'global' ? null : Number(keySnapshot);
-   875	    const replyToId = replyingTo.value?.id ?? null;
-   876	
-   877	    try {
-   878	        let data;
-   879	
-   880	        if (filesToSend.length) {
-   881	            uploadProgress.value = 0;
-   882	            const formData = new FormData();
-   883	            formData.append('body', body);
-   884	            if (conversationId !== null) formData.append('conversation_id', String(conversationId));
-   885	            if (replyToId !== null) formData.append('reply_to_id', String(replyToId));
-   886	            filesToSend.forEach((item) => formData.append('attachments[]', item.file, item.name));
-   887	            data = await postFormDataWithProgress('/chat/messages', formData);
-   888	        } else {
-   889	            const res = await fetch('/chat/messages', {
-   890	                method: 'POST',
-   891	                credentials: 'same-origin',
-   892	                headers: readCsrfHeaders(true),
-   893	                body: JSON.stringify({
-   894	                    body,
-   895	                    reply_to_id: replyToId,
-   896	                    conversation_id: conversationId,
-   897	                }),
-   898	            });
-   899	            data = await res.json().catch(() => ({}));
-   900	            if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
-   901	        }
-   902	
-   903	        if (activeKey.value === keySnapshot) {
-   904	            upsertMessage(data.message);
-   905	        }
-   906	        updateRoomSummaryFromMessage(data.message, false);
-   907	        draft.value = '';
-   908	        draftsByKey.value[keySnapshot] = '';
-   909	        clearPendingFilesForKey(keySnapshot);
-   910	        replyingTo.value = null;
-   911	        await nextTick();
-   912	        autoResizeComposer();
-   913	
-   914	        if (data.broadcasted === false) {
-   915	            broadcastWarning.value = 'Saved to history, but Reverb did not broadcast live.';
-   916	        }
-   917	        await scrollToBottom();
-   918	    } catch (error) {
-   919	        actionError.value = error.message || 'Could not send message.';
-   920	    } finally {
-   921	        uploadProgress.value = null;
-   922	        sending.value = false;
-   923	        composerEl.value?.focus();
-   924	    }
-   925	};
-   926	
-   927	const onComposerKeydown = (event) => {
-   928	    if (event.key === 'Enter' && !event.shiftKey) {
-   929	        event.preventDefault();
-   930	        sendMessage();
-   931	    }
-   932	};
-=== 1805-1900 (message attachment cards) ===
-  1805	                                            <!-- Message Images -->
-  1806	                                            <div
-  1807	                                                v-if="imageAttachments(row.message).length"
-  1808	                                                class="grid gap-1.5"
-  1809	                                                :class="[
-  1810	                                                    imageAttachments(row.message).length > 1 ? 'grid-cols-2' : 'grid-cols-1',
-  1811	                                                    row.message.body || nonImageAttachments(row.message).length ? 'mb-2' : '',
-  1812	                                                ]"
-  1813	                                            >
-  1814	                                                <button
-  1815	                                                    v-for="img in imageAttachments(row.message)"
-  1816	                                                    :key="img.id"
-  1817	                                                    type="button"
-  1818	                                                    @click="previewAttachment = img"
-  1819	                                                    class="block overflow-hidden rounded-lg border border-line bg-canvas text-left transition hover:opacity-95"
-  1820	                                                >
-  1821	                                                    <img
-  1822	                                                        :src="img.preview_url"
-  1823	                                                        :alt="img.original_name"
-  1824	                                                        loading="lazy"
-  1825	                                                        class="max-h-64 w-full object-cover"
-  1826	                                                    />
-  1827	                                                </button>
-  1828	                                            </div>
-  1829	
-  1830	                                            <!-- Non-image Attachments -->
-  1831	                                            <div
-  1832	                                                v-if="nonImageAttachments(row.message).length"
-  1833	                                                class="space-y-1.5"
-  1834	                                                :class="row.message.body ? 'mb-2' : ''"
-  1835	                                            >
-  1836	                                                <div
-  1837	                                                    v-for="att in nonImageAttachments(row.message)"
-  1838	                                                    :key="att.id"
-  1839	                                                    class="overflow-hidden rounded-lg border border-line bg-canvas"
-  1840	                                                >
-  1841	                                                    <video
-  1842	                                                        v-if="att.preview_kind === 'video' && att.preview_url"
-  1843	                                                        :src="att.preview_url"
-  1844	                                                        controls
-  1845	                                                        preload="metadata"
-  1846	                                                        class="max-h-60 w-full bg-black"
-  1847	                                                    />
-  1848	                                                    <audio
-  1849	                                                        v-else-if="att.preview_kind === 'audio' && att.preview_url"
-  1850	                                                        :src="att.preview_url"
-  1851	                                                        controls
-  1852	                                                        preload="metadata"
-  1853	                                                        class="w-60 max-w-full p-2"
-  1854	                                                    />
-  1855	
-  1856	                                                    <div class="flex items-center justify-between gap-2.5 px-2.5 py-2">
-  1857	                                                        <div class="flex min-w-0 items-center gap-2">
-  1858	                                                            <span
-  1859	                                                                class="shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-semibold uppercase"
-  1860	                                                                :class="attachmentBadgeClass(att)"
-  1861	                                                            >
-  1862	                                                                {{ att.extension.slice(0, 5) }}
-  1863	                                                            </span>
-  1864	                                                            <div class="min-w-0">
-  1865	                                                                <p class="truncate text-xs font-semibold text-ink" :title="att.original_name">
-  1866	                                                                    {{ att.original_name }}
-  1867	                                                                </p>
-  1868	                                                                <p class="text-xs text-ink-subtle">{{ att.size_human }}</p>
-  1869	                                                            </div>
-  1870	                                                        </div>
-  1871	                                                        <div class="flex shrink-0 items-center gap-1.5">
-  1872	                                                            <button
-  1873	                                                                v-if="att.preview_kind === 'pdf' || att.preview_kind === 'text'"
-  1874	                                                                type="button"
-  1875	                                                                @click="previewAttachment = att"
-  1876	                                                                class="rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-medium text-ink hover:bg-btn-hover"
-  1877	                                                            >
-  1878	                                                                View
-  1879	                                                            </button>
-  1880	                                                            <a
-  1881	                                                                :href="att.download_url"
-  1882	                                                                download
-  1883	                                                                class="rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-medium text-ink hover:bg-btn-hover"
-  1884	                                                            >
-  1885	                                                                Download
-  1886	                                                            </a>
-  1887	                                                        </div>
-  1888	                                                    </div>
-  1889	                                                </div>
-  1890	                                            </div>
-  1891	
-  1892	                                            <!-- Message Text / Edit -->
-  1893	                                            <template v-if="editingMessageId !== row.message.id">
-  1894	                                                <div v-if="row.message.body" class="whitespace-pre-wrap break-words">
-  1895	                                                    {{ row.message.body }}
-  1896	                                                    <span v-if="row.message.is_edited" class="ml-1 text-xs italic text-ink-subtle">(edited)</span>
-  1897	                                                </div>
-  1898	                                                <div v-else-if="row.message.is_edited" class="text-xs italic text-ink-subtle">
-  1899	                                                    (edited)
-  1900	                                                </div>
-=== 1938-2025 (composer & staged strip) ===
-  1938	                <!-- Composer -->
-  1939	                <form @submit.prevent="sendMessage" class="relative border-t border-line bg-canvas-inset p-2.5 sm:px-4">
-  1940	                    <div
-  1941	                        v-if="typingText"
-  1942	                        class="pointer-events-none absolute bottom-full left-3 mb-1 rounded-md border border-line bg-surface px-2 py-0.5 text-xs italic text-ink-muted shadow-xs"
-  1943	                    >
-  1944	                        {{ typingText }}
-  1945	                    </div>
-  1946	
-  1947	                    <div v-if="replyingTo" class="mb-2 flex items-center justify-between gap-2 rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink-muted">
-  1948	                        <div class="min-w-0 truncate">
-  1949	                            Replying to <strong class="text-ink">{{ replyingTo.author_name }}</strong>: {{ replyPreviewText(replyingTo) }}
-  1950	                        </div>
-  1951	                        <button type="button" @click="replyingTo = null" class="shrink-0 font-bold text-ink-subtle">&#10005;</button>
-  1952	                    </div>
-  1953	
-  1954	                    <!-- Staged Attachments Strip -->
-  1955	                    <div v-if="pendingFiles.length" class="mb-2 flex flex-wrap gap-2">
-  1956	                        <div
-  1957	                            v-for="item in pendingFiles"
-  1958	                            :key="item.id"
-  1959	                            class="flex max-w-[220px] items-center gap-2 rounded-md border border-line bg-surface p-1.5 pr-2"
-  1960	                        >
-  1961	                            <img
-  1962	                                v-if="item.isImage && item.previewUrl"
-  1963	                                :src="item.previewUrl"
-  1964	                                :alt="item.name"
-  1965	                                class="h-9 w-9 shrink-0 rounded object-cover"
-  1966	                            />
-  1967	                            <span
-  1968	                                v-else
-  1969	                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-line bg-canvas-inset font-mono text-xs font-semibold uppercase text-ink-muted"
-  1970	                            >
-  1971	                                {{ (item.name.split('.').pop() || 'FILE').slice(0, 4) }}
-  1972	                            </span>
-  1973	                            <div class="min-w-0 flex-1">
-  1974	                                <p class="truncate text-xs font-medium text-ink">{{ item.name }}</p>
-  1975	                                <p class="text-xs text-ink-subtle">{{ formatBytes(item.size) }}</p>
-  1976	                            </div>
-  1977	                            <button
-  1978	                                type="button"
-  1979	                                :disabled="sending"
-  1980	                                @click="removePendingFile(item.id)"
-  1981	                                class="shrink-0 text-xs font-bold text-danger hover:opacity-80 disabled:opacity-40"
-  1982	                                aria-label="Remove attachment"
-  1983	                            >
-  1984	                                &#10005;
-  1985	                            </button>
-  1986	                        </div>
-  1987	                    </div>
-  1988	
-  1989	                    <!-- Upload Progress Bar -->
-  1990	                    <div v-if="uploadProgress !== null" class="mb-2 space-y-1">
-  1991	                        <div class="h-1.5 w-full overflow-hidden rounded-full bg-line">
-  1992	                            <div class="h-full bg-accent transition-all" :style="{ width: `${uploadProgress}%` }" />
-  1993	                        </div>
-  1994	                        <p class="text-right text-xs font-medium text-ink-muted">Uploading {{ uploadProgress }}%</p>
-  1995	                    </div>
-  1996	
-  1997	                    <input
-  1998	                        ref="fileInputEl"
-  1999	                        type="file"
-  2000	                        multiple
-  2001	                        class="hidden"
-  2002	                        @change="onFilePickerChange"
-  2003	                    />
-  2004	
-  2005	                    <div class="flex items-end gap-2">
-  2006	                        <button
-  2007	                            type="button"
-  2008	                            :disabled="sending || pendingFiles.length >= maxAttachmentsPerMessage"
-  2009	                            @click="fileInputEl?.click()"
-  2010	                            class="inline-flex h-[2.375rem] w-[2.375rem] shrink-0 items-center justify-center rounded-md border border-line bg-btn-bg text-ink transition hover:bg-btn-hover disabled:opacity-45"
-  2011	                            :title="`Attach files (max ${maxAttachmentsPerMessage}, up to ${maxUploadLabel} each)`"
-  2012	                            aria-label="Attach files"
-  2013	                        >
-  2014	                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
-  2015	                                <path stroke-linecap="round" stroke-linejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13" />
-  2016	                            </svg>
-  2017	                        </button>
-  2018	
-  2019	                        <textarea
-  2020	                            ref="composerEl"
-  2021	                            v-model="draft"
-  2022	                            rows="1"
-  2023	                            maxlength="2000"
-  2024	                            :placeholder="isGlobalActive ? 'Message Global Chat…' : `Message ${activeConversation.display_name}…`"
-  2025	                            @input="emitTypingWhisper"
-=== 2285-2355 (preview modal) ===
-  2285	            </div>
-  2286	        </div>
-  2287	
-  2288	        <!-- Attachment Lightbox Preview Modal -->
-  2289	        <div
-  2290	            v-if="previewAttachment"
-  2291	            class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs"
-  2292	            @click.self="previewAttachment = null"
-  2293	        >
-  2294	            <div class="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-md border border-line bg-surface shadow-2xl">
-  2295	                <div class="flex items-center justify-between gap-3 border-b border-line bg-canvas-inset px-4 py-2.5">
-  2296	                    <div class="min-w-0">
-  2297	                        <p class="truncate text-sm font-semibold text-ink">{{ previewAttachment.original_name }}</p>
-  2298	                        <p class="truncate text-xs text-ink-subtle">{{ previewAttachment.size_human }} &middot; {{ previewAttachment.mime_type }}</p>
-  2299	                    </div>
-  2300	                    <div class="flex shrink-0 items-center gap-2">
-  2301	                        <a
-  2302	                            :href="previewAttachment.download_url"
-  2303	                            download
-  2304	                            class="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover"
-  2305	                        >
-  2306	                            Download
-  2307	                        </a>
-  2308	                        <button
-  2309	                            type="button"
-  2310	                            @click="previewAttachment = null"
-  2311	                            class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-sm font-medium text-ink hover:bg-btn-hover"
-  2312	                        >
-  2313	                            Close
-  2314	                        </button>
-  2315	                    </div>
-  2316	                </div>
-  2317	
-  2318	                <div class="flex flex-1 items-center justify-center overflow-auto bg-canvas p-4">
-  2319	                    <img
-  2320	                        v-if="previewAttachment.preview_kind === 'image'"
-  2321	                        :src="previewAttachment.preview_url"
-  2322	                        :alt="previewAttachment.original_name"
-  2323	                        class="max-h-[75dvh] rounded-md object-contain"
-  2324	                    />
-  2325	                    <iframe
-  2326	                        v-else-if="previewAttachment.preview_kind === 'pdf' || previewAttachment.preview_kind === 'text'"
-  2327	                        :src="previewAttachment.preview_url"
-  2328	                        class="h-[75dvh] w-full rounded-md border border-line bg-surface"
-  2329	                    />
-  2330	                </div>
-  2331	            </div>
-  2332	        </div>
-  2333	
-  2334	        <!-- New Direct Message / New Group Modal -->
-  2335	        <div
-  2336	            v-if="showNewModal"
-  2337	            class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-xs"
-  2338	            @click.self="showNewModal = false"
-  2339	        >
-  2340	            <div class="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-md border border-line bg-surface shadow-xl">
-  2341	                <div class="flex items-center justify-between border-b border-line bg-canvas-inset px-4 py-2.5">
-  2342	                    <h3 class="text-base font-semibold text-ink">New conversation</h3>
-  2343	                    <button type="button" @click="showNewModal = false" class="text-sm text-ink-subtle hover:text-ink">&#10005;</button>
-  2344	                </div>
-  2345	
-  2346	                <div class="flex border-b border-line bg-surface">
-  2347	                    <button
-  2348	                        type="button"
-  2349	                        @click="newModalTab = 'direct'"
-  2350	                        class="flex-1 border-b-2 px-4 py-2 text-sm font-semibold transition"
-  2351	                        :class="newModalTab === 'direct' ? 'border-link text-link' : 'border-transparent text-ink-muted hover:text-ink'"
-  2352	                    >
-  2353	                        Direct message
-  2354	                    </button>
-  2355	                    <button
-=== LIBREOFFICE SNAP CHECK ===
-Error: source file could not be loaded
+# 1. Add attachment routes to routes/web.php
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("routes/web.php")
+text = path.read_text()
+
+old = "        Route::delete('/posts/{post}', [ForumController::class, 'destroyPost'])->name('posts.destroy');"
+new = old + """
+
+        Route::get('/attachments/{attachment}/download', [ForumController::class, 'downloadAttachment'])->name('attachments.download');
+        Route::get('/attachments/{attachment}/preview', [ForumController::class, 'previewAttachment'])->name('attachments.preview');
+        Route::delete('/attachments/{attachment}', [ForumController::class, 'destroyAttachment'])->name('attachments.destroy');"""
+
+if 'attachments.download' in text:
+    print("Forum attachment routes already present — skipped routes/web.php.")
+elif old not in text:
+    raise SystemExit("Anchor not found in routes/web.php — nothing written.")
+else:
+    path.write_text(text.replace(old, new, 1))
+    print("Patched routes/web.php.")
+PY
+
+# 2. Update ForumController.php with attachment upload, preview, download & cleanup
+cat <<'EOF' > app/Http/Controllers/ForumController.php
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Enums\UserRole;
+use App\Models\ForumAttachment;
+use App\Models\ForumCategory;
+use App\Models\ForumPost;
+use App\Models\ForumThread;
+use App\Models\User;
+use App\Services\HubStorageService;
+use App\Support\UploadLimits;
+use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Inertia\Inertia;
+use Inertia\Response;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\HeaderUtils;
+
+class ForumController extends Controller
+{
+    private const ALLOWED_COLORS = ['emerald', 'sky', 'amber', 'rose', 'indigo', 'slate'];
+
+    private const MAX_ATTACHMENTS = 10;
+
+    public function index(Request $request): Response
+    {
+        $user = $request->user();
+        $canModerate = $this->canModerate($user);
+        $canPost = $this->canPost($user);
+        $search = trim((string) $request->query('search', ''));
+        $categorySlug = trim((string) $request->query('category', ''));
+
+        $categories = ForumCategory::query()
+            ->withCount('threads')
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get();
+
+        $activeCategory = $categorySlug !== ''
+            ? $categories->firstWhere('slug', $categorySlug)
+            : null;
+
+        $postableCategories = $categories
+            ->filter(fn (ForumCategory $cat) => $canModerate || ($canPost && ! $cat->admin_only_threads))
+            ->values();
+
+        $canCreateThread = $activeCategory !== null
+            ? ($canModerate || ($canPost && ! $activeCategory->admin_only_threads))
+            : $postableCategories->isNotEmpty();
+
+        $threads = ForumThread::query()
+            ->with([
+                'category:id,name,slug,color,admin_only_threads',
+                'author:id,name',
+                'author.roles:id,name',
+            ])
+            ->withCount(['posts', 'allAttachments as attachments_count'])
+            ->when($activeCategory !== null, fn ($query) => $query->where('category_id', $activeCategory->id))
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($sub) use ($search) {
+                    $sub->where('title', 'like', "%{$search}%")
+                        ->orWhere('body', 'like', "%{$search}%")
+                        ->orWhereHas('posts', fn ($postQuery) => $postQuery->where('body', 'like', "%{$search}%"));
+                });
+            })
+            ->orderByDesc('is_pinned')
+            ->orderByDesc('last_activity_at')
+            ->orderByDesc('id')
+            ->paginate(15)
+            ->withQueryString()
+            ->through(function (ForumThread $thread) {
+                $authorRole = $thread->author?->roles->first()?->name;
+
+                return [
+                    'id' => $thread->id,
+                    'title' => $thread->title,
+                    'excerpt' => Str::limit(preg_replace('/\s+/', ' ', $thread->body) ?? '', 170),
+                    'is_pinned' => $thread->is_pinned,
+                    'is_locked' => $thread->is_locked,
+                    'is_edited' => $thread->edited_at !== null,
+                    'posts_count' => $thread->posts_count,
+                    'attachments_count' => $thread->attachments_count,
+                    'category' => $thread->category ? [
+                        'id' => $thread->category->id,
+                        'name' => $thread->category->name,
+                        'slug' => $thread->category->slug,
+                        'color' => $thread->category->color,
+                    ] : null,
+                    'author_name' => $thread->author?->name ?? 'Deleted User',
+                    'author_role' => $authorRole,
+                    'author_role_label' => $authorRole ? (UserRole::tryFrom($authorRole)?->label() ?? 'Member') : null,
+                    'created_at_human' => $thread->created_at?->diffForHumans(),
+                    'created_at_full' => $thread->created_at?->format('M j, Y g:i A'),
+                    'last_activity_human' => $thread->last_activity_at?->diffForHumans(),
+                    'last_activity_full' => $thread->last_activity_at?->format('M j, Y g:i A'),
+                ];
+            });
+
+        return Inertia::render('Forum/Index', [
+            'canModerate' => $canModerate,
+            'canManageCategories' => $canModerate,
+            'canCreateThread' => $canCreateThread,
+            'search' => $search,
+            'activeCategory' => $activeCategory ? $this->formatCategory($activeCategory) : null,
+            'categories' => $categories->map(fn (ForumCategory $cat) => $this->formatCategory($cat))->values(),
+            'postableCategories' => $postableCategories->map(fn (ForumCategory $cat) => $this->formatCategory($cat))->values(),
+            'threads' => $threads,
+            'colorOptions' => self::ALLOWED_COLORS,
+            ...$this->uploadProps(),
+        ]);
+    }
+
+    public function show(Request $request, ForumThread $thread): Response
+    {
+        $user = $request->user();
+        $canModerate = $this->canModerate($user);
+        $canPost = $this->canPost($user);
+
+        $thread->load([
+            'category:id,name,slug,color,admin_only_threads',
+            'author:id,name',
+            'author.roles:id,name',
+            'attachments' => fn ($query) => $query->orderBy('id'),
+        ]);
+
+        $posts = $thread->posts()
+            ->with([
+                'author:id,name',
+                'author.roles:id,name',
+                'attachments' => fn ($query) => $query->orderBy('id'),
+            ])
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->paginate(20)
+            ->withQueryString()
+            ->through(function (ForumPost $post) use ($user, $canModerate, $thread) {
+                $authorRole = $post->author?->roles->first()?->name;
+                $isOwner = $post->user_id !== null && $post->user_id === $user->id;
+
+                return [
+                    'id' => $post->id,
+                    'body' => $post->body,
+                    'author_name' => $post->author?->name ?? 'Deleted User',
+                    'author_role' => $authorRole,
+                    'author_role_label' => $authorRole ? (UserRole::tryFrom($authorRole)?->label() ?? 'Member') : null,
+                    'is_edited' => $post->edited_at !== null,
+                    'can_edit' => $canModerate || ($isOwner && ! $thread->is_locked),
+                    'can_delete' => $canModerate || $isOwner,
+                    'created_at_human' => $post->created_at?->diffForHumans(),
+                    'created_at_full' => $post->created_at?->format('M j, Y g:i A'),
+                    'edited_at_full' => $post->edited_at?->format('M j, Y g:i A'),
+                    'attachments' => $post->attachments
+                        ->map(fn (ForumAttachment $attachment) => $this->formatAttachment($attachment))
+                        ->values(),
+                ];
+            });
+
+        $isThreadOwner = $thread->user_id !== null && $thread->user_id === $user->id;
+        $threadAuthorRole = $thread->author?->roles->first()?->name;
+
+        return Inertia::render('Forum/Show', [
+            'canModerate' => $canModerate,
+            'canReply' => $canModerate || ($canPost && ! $thread->is_locked),
+            'canEditThread' => $canModerate || ($isThreadOwner && ! $thread->is_locked),
+            'canDeleteThread' => $canModerate || $isThreadOwner,
+            'categories' => $canModerate
+                ? ForumCategory::query()->orderBy('sort_order')->orderBy('name')->get(['id', 'name', 'slug'])
+                : [],
+            'thread' => [
+                'id' => $thread->id,
+                'category_id' => $thread->category_id,
+                'title' => $thread->title,
+                'body' => $thread->body,
+                'is_pinned' => $thread->is_pinned,
+                'is_locked' => $thread->is_locked,
+                'is_edited' => $thread->edited_at !== null,
+                'category' => $thread->category ? [
+                    'id' => $thread->category->id,
+                    'name' => $thread->category->name,
+                    'slug' => $thread->category->slug,
+                    'color' => $thread->category->color,
+                ] : null,
+                'author_name' => $thread->author?->name ?? 'Deleted User',
+                'author_role' => $threadAuthorRole,
+                'author_role_label' => $threadAuthorRole ? (UserRole::tryFrom($threadAuthorRole)?->label() ?? 'Member') : null,
+                'created_at_human' => $thread->created_at?->diffForHumans(),
+                'created_at_full' => $thread->created_at?->format('M j, Y g:i A'),
+                'edited_at_full' => $thread->edited_at?->format('M j, Y g:i A'),
+                'posts_count' => $thread->posts()->count(),
+                'attachments' => $thread->attachments
+                    ->map(fn (ForumAttachment $attachment) => $this->formatAttachment($attachment))
+                    ->values(),
+            ],
+            'posts' => $posts,
+            ...$this->uploadProps(),
+        ]);
+    }
+
+    public function storeCategory(Request $request): RedirectResponse
+    {
+        abort_unless($this->canModerate($request->user()), 403, 'Only Admins can manage forum categories.');
+
+        $request->merge([
+            'name' => trim((string) $request->input('name', '')),
+            'description' => trim((string) $request->input('description', '')) ?: null,
+        ]);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'color' => ['required', Rule::in(self::ALLOWED_COLORS)],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:999'],
+            'admin_only_threads' => ['boolean'],
+        ]);
+
+        ForumCategory::create([
+            'name' => $validated['name'],
+            'slug' => $this->makeUniqueSlug($validated['name']),
+            'description' => $validated['description'],
+            'color' => $validated['color'],
+            'sort_order' => (int) ($validated['sort_order'] ?? 0),
+            'admin_only_threads' => (bool) ($validated['admin_only_threads'] ?? false),
+        ]);
+
+        return back()->with('success', "Created category \"{$validated['name']}\".");
+    }
+
+    public function updateCategory(Request $request, ForumCategory $category): RedirectResponse
+    {
+        abort_unless($this->canModerate($request->user()), 403, 'Only Admins can manage forum categories.');
+
+        $request->merge([
+            'name' => trim((string) $request->input('name', '')),
+            'description' => trim((string) $request->input('description', '')) ?: null,
+        ]);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:100'],
+            'description' => ['nullable', 'string', 'max:255'],
+            'color' => ['required', Rule::in(self::ALLOWED_COLORS)],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:999'],
+            'admin_only_threads' => ['boolean'],
+        ]);
+
+        $category->update([
+            'name' => $validated['name'],
+            'slug' => $this->makeUniqueSlug($validated['name'], $category->id),
+            'description' => $validated['description'],
+            'color' => $validated['color'],
+            'sort_order' => (int) ($validated['sort_order'] ?? 0),
+            'admin_only_threads' => (bool) ($validated['admin_only_threads'] ?? false),
+        ]);
+
+        return back()->with('success', "Updated category \"{$category->name}\".");
+    }
+
+    public function destroyCategory(Request $request, ForumCategory $category): RedirectResponse
+    {
+        abort_unless($this->canModerate($request->user()), 403, 'Only Admins can manage forum categories.');
+
+        if ($category->threads()->exists()) {
+            return back()->with('error', "Move or delete all threads in \"{$category->name}\" before deleting this category.");
+        }
+
+        if (ForumCategory::count() <= 1) {
+            return back()->with('error', 'Keep at least one forum category.');
+        }
+
+        $name = $category->name;
+        $category->delete();
+
+        return redirect()->route('forum.index')->with('success', "Deleted category \"{$name}\".");
+    }
+
+    public function storeThread(Request $request, HubStorageService $storage): RedirectResponse
+    {
+        $user = $request->user();
+        $canModerate = $this->canModerate($user);
+
+        abort_unless($canModerate || $this->canPost($user), 403, 'You do not have permission to create forum threads.');
+
+        $request->merge([
+            'title' => trim((string) $request->input('title', '')),
+            'body' => trim((string) $request->input('body', '')),
+        ]);
+
+        $validated = $request->validate(
+            [
+                'category_id' => ['required', 'integer', 'exists:forum_categories,id'],
+                'title' => ['required', 'string', 'max:180'],
+                'body' => ['required', 'string', 'max:15000'],
+                'is_pinned' => ['boolean'],
+                ...$this->attachmentValidationRules(self::MAX_ATTACHMENTS),
+            ],
+            $this->attachmentValidationMessages(self::MAX_ATTACHMENTS)
+        );
+
+        $category = ForumCategory::query()->findOrFail($validated['category_id']);
+
+        if ($category->admin_only_threads && ! $canModerate) {
+            abort(403, "Only Admins can start new threads in {$category->name}.");
+        }
+
+        $rawFiles = $request->file('attachments', []);
+        $uploadedFiles = is_array($rawFiles) ? array_values(array_filter($rawFiles)) : [];
+        $storedDiskItems = [];
+
+        try {
+            $thread = DB::transaction(function () use ($category, $user, $canModerate, $validated, $uploadedFiles, $storage, &$storedDiskItems) {
+                $thread = ForumThread::create([
+                    'category_id' => $category->id,
+                    'user_id' => $user->id,
+                    'title' => $validated['title'],
+                    'body' => $validated['body'],
+                    'is_pinned' => $canModerate && (bool) ($validated['is_pinned'] ?? false),
+                    'is_locked' => false,
+                    'last_activity_at' => now(),
+                ]);
+
+                $this->persistAttachments($uploadedFiles, $thread, null, $user, $storage, $storedDiskItems);
+
+                return $thread;
+            });
+        } catch (\Throwable $e) {
+            foreach ($storedDiskItems as $item) {
+                $storage->deleteStored($item['storage_root'], $item['stored_path']);
+            }
+
+            if ($e instanceof \RuntimeException) {
+                return back()->withInput()->with('error', $e->getMessage());
+            }
+
+            throw $e;
+        }
+
+        return redirect()->route('forum.threads.show', $thread)->with('success', 'Thread published.');
+    }
+
+    public function updateThread(Request $request, ForumThread $thread, HubStorageService $storage): RedirectResponse
+    {
+        $user = $request->user();
+        $canModerate = $this->canModerate($user);
+        $isOwner = $thread->user_id !== null && $thread->user_id === $user->id;
+
+        abort_unless($canModerate || ($isOwner && ! $thread->is_locked), 403, 'You cannot edit this thread.');
+
+        $request->merge([
+            'title' => trim((string) $request->input('title', '')),
+            'body' => trim((string) $request->input('body', '')),
+        ]);
+
+        $remaining = max(0, self::MAX_ATTACHMENTS - $thread->attachments()->count());
+        $limitMsg = $remaining === 0
+            ? 'This thread already has the maximum of '.self::MAX_ATTACHMENTS.' attachments.'
+            : "You can add up to {$remaining} more attachment(s) (max ".self::MAX_ATTACHMENTS.' total).';
+
+        $rules = [
+            'title' => ['required', 'string', 'max:180'],
+            'body' => ['required', 'string', 'max:15000'],
+            ...$this->attachmentValidationRules($remaining),
+        ];
+
+        if ($canModerate && $request->has('category_id')) {
+            $rules['category_id'] = ['required', 'integer', 'exists:forum_categories,id'];
+        }
+
+        $validated = $request->validate(
+            $rules,
+            $this->attachmentValidationMessages($remaining, $limitMsg)
+        );
+
+        $rawFiles = $request->file('attachments', []);
+        $uploadedFiles = is_array($rawFiles) ? array_values(array_filter($rawFiles)) : [];
+        $storedDiskItems = [];
+
+        try {
+            DB::transaction(function () use ($thread, $canModerate, $validated, $uploadedFiles, $user, $storage, &$storedDiskItems) {
+                $thread->fill([
+                    'title' => $validated['title'],
+                    'body' => $validated['body'],
+                    'edited_at' => now(),
+                ]);
+
+                if ($canModerate && isset($validated['category_id'])) {
+                    $thread->category_id = $validated['category_id'];
+                }
+
+                $thread->save();
+
+                $this->persistAttachments($uploadedFiles, $thread, null, $user, $storage, $storedDiskItems);
+            });
+        } catch (\Throwable $e) {
+            foreach ($storedDiskItems as $item) {
+                $storage->deleteStored($item['storage_root'], $item['stored_path']);
+            }
+
+            if ($e instanceof \RuntimeException) {
+                return back()->withInput()->with('error', $e->getMessage());
+            }
+
+            throw $e;
+        }
+
+        return back()->with('success', 'Thread updated.');
+    }
+
+    public function togglePin(Request $request, ForumThread $thread): RedirectResponse
+    {
+        abort_unless($this->canModerate($request->user()), 403, 'Only moderators can pin threads.');
+
+        $thread->timestamps = false;
+        $thread->is_pinned = ! $thread->is_pinned;
+        $thread->save();
+
+        return back()->with('success', $thread->is_pinned ? 'Thread pinned to top.' : 'Thread unpinned.');
+    }
+
+    public function toggleLock(Request $request, ForumThread $thread): RedirectResponse
+    {
+        abort_unless($this->canModerate($request->user()), 403, 'Only moderators can lock threads.');
+
+        $thread->timestamps = false;
+        $thread->is_locked = ! $thread->is_locked;
+        $thread->save();
+
+        return back()->with('success', $thread->is_locked ? 'Thread locked.' : 'Thread unlocked.');
+    }
+
+    public function destroyThread(Request $request, ForumThread $thread, HubStorageService $storage): RedirectResponse
+    {
+        $user = $request->user();
+        $isOwner = $thread->user_id !== null && $thread->user_id === $user->id;
+
+        abort_unless($this->canModerate($user) || $isOwner, 403, 'You cannot delete this thread.');
+
+        $filesToDelete = $thread->allAttachments()->get(['storage_root', 'stored_path']);
+        $categorySlug = $thread->category?->slug;
+
+        $thread->delete();
+
+        foreach ($filesToDelete as $file) {
+            $storage->deleteStored($file->storage_root, (string) $file->stored_path);
+        }
+
+        return redirect()
+            ->route('forum.index', $categorySlug ? ['category' => $categorySlug] : [])
+            ->with('success', 'Thread deleted.');
+    }
+
+    public function storePost(Request $request, ForumThread $thread, HubStorageService $storage): RedirectResponse
+    {
+        $user = $request->user();
+        $canModerate = $this->canModerate($user);
+
+        abort_unless($canModerate || ($this->canPost($user) && ! $thread->is_locked), 403, 'This thread is locked or you cannot reply.');
+
+        $request->merge([
+            'body' => trim((string) $request->input('body', '')),
+        ]);
+
+        $validated = $request->validate(
+            [
+                'body' => ['required', 'string', 'max:10000'],
+                ...$this->attachmentValidationRules(self::MAX_ATTACHMENTS),
+            ],
+            $this->attachmentValidationMessages(self::MAX_ATTACHMENTS)
+        );
+
+        $rawFiles = $request->file('attachments', []);
+        $uploadedFiles = is_array($rawFiles) ? array_values(array_filter($rawFiles)) : [];
+        $storedDiskItems = [];
+
+        try {
+            DB::transaction(function () use ($thread, $user, $validated, $uploadedFiles, $storage, &$storedDiskItems) {
+                $post = $thread->posts()->create([
+                    'user_id' => $user->id,
+                    'body' => $validated['body'],
+                ]);
+
+                $this->persistAttachments($uploadedFiles, $thread, $post, $user, $storage, $storedDiskItems);
+
+                $thread->timestamps = false;
+                $thread->last_activity_at = $post->created_at ?? now();
+                $thread->save();
+            });
+        } catch (\Throwable $e) {
+            foreach ($storedDiskItems as $item) {
+                $storage->deleteStored($item['storage_root'], $item['stored_path']);
+            }
+
+            if ($e instanceof \RuntimeException) {
+                return back()->withInput()->with('error', $e->getMessage());
+            }
+
+            throw $e;
+        }
+
+        $lastPage = max(1, (int) ceil($thread->posts()->count() / 20));
+
+        return redirect()
+            ->route('forum.threads.show', ['thread' => $thread->id, 'page' => $lastPage])
+            ->with('success', 'Reply posted.');
+    }
+
+    public function updatePost(Request $request, ForumPost $post, HubStorageService $storage): RedirectResponse
+    {
+        $user = $request->user();
+        $canModerate = $this->canModerate($user);
+        $isOwner = $post->user_id !== null && $post->user_id === $user->id;
+        $thread = $post->thread;
+
+        abort_unless($canModerate || ($isOwner && ! $thread->is_locked), 403, 'You cannot edit this reply.');
+
+        $request->merge([
+            'body' => trim((string) $request->input('body', '')),
+        ]);
+
+        $remaining = max(0, self::MAX_ATTACHMENTS - $post->attachments()->count());
+        $limitMsg = $remaining === 0
+            ? 'This reply already has the maximum of '.self::MAX_ATTACHMENTS.' attachments.'
+            : "You can add up to {$remaining} more attachment(s) (max ".self::MAX_ATTACHMENTS.' total).';
+
+        $validated = $request->validate(
+            [
+                'body' => ['required', 'string', 'max:10000'],
+                ...$this->attachmentValidationRules($remaining),
+            ],
+            $this->attachmentValidationMessages($remaining, $limitMsg)
+        );
+
+        $rawFiles = $request->file('attachments', []);
+        $uploadedFiles = is_array($rawFiles) ? array_values(array_filter($rawFiles)) : [];
+        $storedDiskItems = [];
+
+        try {
+            DB::transaction(function () use ($post, $thread, $user, $validated, $uploadedFiles, $storage, &$storedDiskItems) {
+                $post->update([
+                    'body' => $validated['body'],
+                    'edited_at' => now(),
+                ]);
+
+                $this->persistAttachments($uploadedFiles, $thread, $post, $user, $storage, $storedDiskItems);
+            });
+        } catch (\Throwable $e) {
+            foreach ($storedDiskItems as $item) {
+                $storage->deleteStored($item['storage_root'], $item['stored_path']);
+            }
+
+            if ($e instanceof \RuntimeException) {
+                return back()->withInput()->with('error', $e->getMessage());
+            }
+
+            throw $e;
+        }
+
+        return back()->with('success', 'Reply updated.');
+    }
+
+    public function destroyPost(Request $request, ForumPost $post, HubStorageService $storage): RedirectResponse
+    {
+        $user = $request->user();
+        $isOwner = $post->user_id !== null && $post->user_id === $user->id;
+
+        abort_unless($this->canModerate($user) || $isOwner, 403, 'You cannot delete this reply.');
+
+        $filesToDelete = $post->attachments()->get(['storage_root', 'stored_path']);
+        $thread = $post->thread;
+
+        $post->delete();
+
+        foreach ($filesToDelete as $file) {
+            $storage->deleteStored($file->storage_root, (string) $file->stored_path);
+        }
+
+        $latestPostAt = $thread->posts()->max('created_at');
+        $thread->timestamps = false;
+        $thread->last_activity_at = $latestPostAt ?? $thread->created_at ?? now();
+        $thread->save();
+
+        return back()->with('success', 'Reply deleted.');
+    }
+
+    public function downloadAttachment(ForumAttachment $attachment, HubStorageService $storage): BinaryFileResponse
+    {
+        /** @var FilesystemAdapter $disk */
+        $disk = $storage->diskForRecord($attachment);
+        abort_unless($disk->exists($attachment->stored_path), 404, 'Attachment file not found on disk.');
+
+        [$cleanName, $asciiFallback] = $this->sanitizeFilename($attachment->original_name);
+        $disposition = HeaderUtils::makeDisposition(
+            HeaderUtils::DISPOSITION_ATTACHMENT,
+            $cleanName,
+            $asciiFallback
+        );
+
+        return response()->file($disk->path($attachment->stored_path), [
+            'Content-Type' => 'application/octet-stream',
+            'Content-Disposition' => $disposition,
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function previewAttachment(ForumAttachment $attachment, HubStorageService $storage): BinaryFileResponse
+    {
+        abort_if($attachment->previewKind() === null, 404, 'Preview not available for this file type.');
+
+        /** @var FilesystemAdapter $disk */
+        $disk = $storage->diskForRecord($attachment);
+        abort_unless($disk->exists($attachment->stored_path), 404, 'Attachment file not found on disk.');
+
+        [$cleanName, $asciiFallback] = $this->sanitizeFilename($attachment->original_name);
+        $disposition = HeaderUtils::makeDisposition(
+            HeaderUtils::DISPOSITION_INLINE,
+            $cleanName,
+            $asciiFallback
+        );
+
+        return response()->file($disk->path($attachment->stored_path), [
+            'Content-Type' => $this->safeInlineMime($attachment),
+            'Content-Disposition' => $disposition,
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, max-age=3600',
+        ]);
+    }
+
+    public function destroyAttachment(Request $request, ForumAttachment $attachment, HubStorageService $storage): RedirectResponse
+    {
+        $attachment->loadMissing(['thread', 'post']);
+
+        $user = $request->user();
+        $canModerate = $this->canModerate($user);
+        $thread = $attachment->thread;
+        $post = $attachment->post;
+
+        $isOwner = $post !== null
+            ? ($post->user_id !== null && $post->user_id === $user->id)
+            : ($thread->user_id !== null && $thread->user_id === $user->id);
+
+        abort_unless($canModerate || ($isOwner && ! $thread->is_locked), 403, 'You cannot remove this attachment.');
+
+        $storageRoot = $attachment->storage_root;
+        $storedPath = (string) $attachment->stored_path;
+
+        $attachment->delete();
+        $storage->deleteStored($storageRoot, $storedPath);
+
+        return back()->with('success', 'Attachment removed.');
+    }
+
+    private function uploadProps(): array
+    {
+        $maxUploadBytes = UploadLimits::chatEffectiveMaxBytes();
+        $postMaxBytes = UploadLimits::phpPostMaxBytes();
+
+        return [
+            'maxAttachments' => self::MAX_ATTACHMENTS,
+            'maxUploadBytes' => $maxUploadBytes,
+            'maxUploadLabel' => UploadLimits::chatEffectiveLabel(),
+            'maxRequestBytes' => $postMaxBytes > 0 ? $postMaxBytes : null,
+            'maxRequestLabel' => $postMaxBytes > 0 ? UploadLimits::formatBytes($postMaxBytes) : null,
+        ];
+    }
+
+    private function attachmentValidationRules(int $maxCount): array
+    {
+        $maxKb = UploadLimits::chatEffectiveMaxKb();
+
+        return [
+            'attachments' => ['nullable', 'array', "max:{$maxCount}"],
+            'attachments.*' => ['required', 'file', "max:{$maxKb}"],
+        ];
+    }
+
+    private function attachmentValidationMessages(int $maxCount, ?string $customMaxMessage = null): array
+    {
+        $maxLabel = UploadLimits::chatEffectiveLabel();
+
+        return [
+            'attachments.max' => $customMaxMessage ?? "You can attach up to {$maxCount} files at a time.",
+            'attachments.*.max' => "Each attachment must be {$maxLabel} or smaller.",
+            'attachments.*.uploaded' => "One of the attachments failed to upload (server limit is {$maxLabel}).",
+        ];
+    }
+
+    /**
+     * @param  array<int, UploadedFile>  $uploadedFiles
+     * @param  array<int, array{stored_path: string, storage_root: string|null}>  $storedDiskItems
+     */
+    private function persistAttachments(
+        array $uploadedFiles,
+        ForumThread $thread,
+        ?ForumPost $post,
+        User $user,
+        HubStorageService $storage,
+        array &$storedDiskItems
+    ): void {
+        foreach ($uploadedFiles as $uploaded) {
+            if (! $uploaded instanceof UploadedFile) {
+                continue;
+            }
+
+            $originalName = Str::limit(basename($uploaded->getClientOriginalName()), 240, '');
+            $extension = strtolower((string) preg_replace('/[^a-zA-Z0-9]/', '', (string) $uploaded->getClientOriginalExtension()));
+            $storedFilename = (string) Str::uuid().($extension !== '' ? ".{$extension}" : '');
+
+            $stored = $storage->store('forum', $uploaded, $storedFilename);
+            if ($stored === false) {
+                throw new \RuntimeException("Failed to store \"{$originalName}\" on disk.");
+            }
+
+            $storedDiskItems[] = $stored;
+
+            ForumAttachment::create([
+                'thread_id' => $thread->id,
+                'post_id' => $post?->id,
+                'user_id' => $user->id,
+                'original_name' => $originalName !== '' ? $originalName : $storedFilename,
+                'stored_path' => $stored['stored_path'],
+                'storage_root' => $stored['storage_root'],
+                'disk' => 'local',
+                'mime_type' => Str::limit((string) ($uploaded->getMimeType() ?: 'application/octet-stream'), 150, ''),
+                'size' => (int) ($uploaded->getSize() ?: 0),
+            ]);
+        }
+    }
+
+    private function formatAttachment(ForumAttachment $attachment): array
+    {
+        $previewKind = $attachment->previewKind();
+
+        return [
+            'id' => $attachment->id,
+            'original_name' => $attachment->original_name,
+            'mime_type' => $attachment->mime_type,
+            'size' => (int) $attachment->size,
+            'size_label' => $attachment->humanSize(),
+            'extension' => $attachment->extension(),
+            'preview_kind' => $previewKind,
+            'download_url' => route('forum.attachments.download', $attachment, false),
+            'preview_url' => $previewKind !== null ? route('forum.attachments.preview', $attachment, false) : null,
+        ];
+    }
+
+    private function safeInlineMime(ForumAttachment $attachment): string
+    {
+        $kind = $attachment->previewKind();
+        if ($kind === 'text') {
+            return 'text/plain; charset=UTF-8';
+        }
+        if ($kind === 'pdf') {
+            return 'application/pdf';
+        }
+
+        $extMap = [
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+            'gif' => 'image/gif',
+            'webp' => 'image/webp',
+            'bmp' => 'image/bmp',
+            'avif' => 'image/avif',
+            'mp4' => 'video/mp4',
+            'm4v' => 'video/mp4',
+            'webm' => 'video/webm',
+            'mov' => 'video/quicktime',
+            'ogv' => 'video/ogg',
+            'mp3' => 'audio/mpeg',
+            'm4a' => 'audio/mp4',
+            'wav' => 'audio/wav',
+            'ogg' => 'audio/ogg',
+            'oga' => 'audio/ogg',
+            'flac' => 'audio/flac',
+            'opus' => 'audio/ogg',
+            'aac' => 'audio/aac',
+        ];
+
+        return $extMap[$attachment->extension()] ?? 'application/octet-stream';
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function sanitizeFilename(string $name): array
+    {
+        $base = basename(str_replace(['\\', '/'], '/', $name));
+        $clean = trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $base));
+        $clean = str_replace(['/', '\\', '%'], '_', $clean);
+        if ($clean === '' || $clean === '.' || $clean === '..') {
+            $clean = 'attachment';
+        }
+
+        $asciiFallback = (string) preg_replace('/[^A-Za-z0-9._-]/', '_', $clean);
+        if ($asciiFallback === '' || $asciiFallback === '.' || $asciiFallback === '..') {
+            $asciiFallback = 'attachment';
+        }
+
+        return [$clean, $asciiFallback];
+    }
+
+    private function canModerate(User $user): bool
+    {
+        return $user->hasAnyRole([
+            UserRole::SuperAdmin->value,
+            UserRole::Admin->value,
+        ]) || $user->can('forum.moderate');
+    }
+
+    private function canPost(User $user): bool
+    {
+        return $this->canModerate($user) || $user->can('forum.post');
+    }
+
+    private function formatCategory(ForumCategory $category): array
+    {
+        return [
+            'id' => $category->id,
+            'name' => $category->name,
+            'slug' => $category->slug,
+            'description' => $category->description,
+            'color' => $category->color,
+            'sort_order' => $category->sort_order,
+            'admin_only_threads' => $category->admin_only_threads,
+            'threads_count' => $category->threads_count ?? 0,
+        ];
+    }
+
+    private function makeUniqueSlug(string $name, ?int $ignoreId = null): string
+    {
+        $base = Str::slug($name);
+        if ($base === '') {
+            $base = 'category';
+        }
+
+        $slug = $base;
+        $suffix = 2;
+
+        while (
+            ForumCategory::query()
+                ->where('slug', $slug)
+                ->when($ignoreId !== null, fn ($q) => $q->where('id', '!=', $ignoreId))
+                ->exists()
+        ) {
+            $slug = "{$base}-{$suffix}";
+            $suffix++;
+        }
+
+        return $slug;
+    }
+}
+EOF
+
+# 3. Create reusable ForumAttachmentPicker.vue & ForumAttachments.vue
+cat <<'EOF' > resources/js/Components/ForumAttachmentPicker.vue
+<script setup>
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+
+const props = defineProps({
+    modelValue: {
+        type: Array,
+        default: () => [],
+    },
+    maxAttachments: {
+        type: Number,
+        default: 10,
+    },
+    maxUploadBytes: {
+        type: Number,
+        default: 0,
+    },
+    maxUploadLabel: {
+        type: String,
+        default: '50 MB',
+    },
+    maxRequestBytes: {
+        type: Number,
+        default: null,
+    },
+    maxRequestLabel: {
+        type: String,
+        default: null,
+    },
+    existingCount: {
+        type: Number,
+        default: 0,
+    },
+    error: {
+        type: String,
+        default: '',
+    },
+    buttonLabel: {
+        type: String,
+        default: 'Attach files',
+    },
+});
+
+const emit = defineEmits(['update:modelValue']);
+
+const inputRef = ref(null);
+const localError = ref('');
+const previewUrls = ref(new Map());
+
+const remainingSlots = computed(() => Math.max(0, props.maxAttachments - props.existingCount - props.modelValue.length));
+
+const formatBytes = (bytes) => {
+    if (bytes < 1024) return `${bytes} B`;
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let value = bytes / 1024;
+    for (const unit of units) {
+        if (value < 1024 || unit === 'TB') {
+            return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${unit}`;
+        }
+        value /= 1024;
+    }
+    return `${bytes} B`;
+};
+
+const isImageFile = (file) => file?.type?.startsWith('image/');
+
+const syncPreviews = (files) => {
+    const active = new Set(files);
+    for (const [file, url] of previewUrls.value.entries()) {
+        if (!active.has(file)) {
+            URL.revokeObjectURL(url);
+            previewUrls.value.delete(file);
+        }
+    }
+    for (const file of files) {
+        if (isImageFile(file) && !previewUrls.value.has(file)) {
+            previewUrls.value.set(file, URL.createObjectURL(file));
+        }
+    }
+};
+
+watch(() => props.modelValue, (files) => {
+    syncPreviews(Array.isArray(files) ? files : []);
+}, { immediate: true, deep: true });
+
+onBeforeUnmount(() => {
+    for (const url of previewUrls.value.values()) {
+        URL.revokeObjectURL(url);
+    }
+    previewUrls.value.clear();
+});
+
+const openPicker = () => {
+    localError.value = '';
+    inputRef.value?.click();
+};
+
+const handleChange = (event) => {
+    localError.value = '';
+    const picked = Array.from(event.target.files || []);
+    if (inputRef.value) inputRef.value.value = '';
+    if (!picked.length) return;
+
+    const next = [...props.modelValue];
+    const errors = [];
+    const maxAllowedTotal = Math.max(0, props.maxAttachments - props.existingCount);
+    const requestOverhead = 64 * 1024;
+
+    for (const file of picked) {
+        if (next.length >= maxAllowedTotal) {
+            errors.push(`Max ${props.maxAttachments} attachments total.`);
+            break;
+        }
+        if (file.size <= 0) {
+            errors.push(`"${file.name}" is empty (0 B).`);
+            continue;
+        }
+        if (props.maxUploadBytes > 0 && file.size > props.maxUploadBytes) {
+            errors.push(`"${file.name}" exceeds the ${props.maxUploadLabel} per-file limit.`);
+            continue;
+        }
+        const currentBytes = next.reduce((sum, item) => sum + item.size, 0);
+        if (props.maxRequestBytes && currentBytes + file.size + requestOverhead > props.maxRequestBytes) {
+            errors.push(`Adding "${file.name}" exceeds the ${props.maxRequestLabel} total upload limit.`);
+            continue;
+        }
+        next.push(file);
+    }
+
+    if (errors.length) {
+        localError.value = errors[0];
+    }
+    emit('update:modelValue', next);
+};
+
+const removeFile = (index) => {
+    localError.value = '';
+    const next = props.modelValue.filter((_, i) => i !== index);
+    emit('update:modelValue', next);
+};
+</script>
+
+<template>
+    <div class="space-y-2">
+        <div class="flex flex-wrap items-center gap-2">
+            <input
+                ref="inputRef"
+                type="file"
+                multiple
+                class="hidden"
+                @change="handleChange"
+            />
+            <button
+                type="button"
+                @click="openPicker"
+                :disabled="remainingSlots <= 0"
+                class="inline-flex items-center gap-1.5 rounded-md border border-line bg-btn-bg px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-btn-hover disabled:cursor-not-allowed disabled:opacity-50"
+            >
+                <svg class="h-3.5 w-3.5 text-ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13" />
+                </svg>
+                <span>{{ buttonLabel }}</span>
+            </button>
+            <span class="text-xs text-ink-subtle">
+                Up to {{ maxUploadLabel }} each &middot; {{ remainingSlots }} slot{{ remainingSlots === 1 ? '' : 's' }} left
+            </span>
+        </div>
+
+        <p v-if="localError || error" class="text-xs text-danger">
+            {{ localError || error }}
+        </p>
+
+        <ul v-if="modelValue.length" class="flex flex-wrap gap-2">
+            <li
+                v-for="(file, idx) in modelValue"
+                :key="`${file.name}-${file.size}-${file.lastModified}-${idx}`"
+                class="flex max-w-full items-center gap-2 rounded-md border border-line bg-canvas-inset px-2 py-1 text-xs text-ink"
+            >
+                <img
+                    v-if="previewUrls.has(file)"
+                    :src="previewUrls.get(file)"
+                    :alt="file.name"
+                    class="h-6 w-6 shrink-0 rounded object-cover"
+                />
+                <span class="max-w-[180px] truncate font-medium">{{ file.name }}</span>
+                <span class="shrink-0 text-ink-subtle">{{ formatBytes(file.size) }}</span>
+                <button
+                    type="button"
+                    @click="removeFile(idx)"
+                    class="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-ink-muted hover:bg-surface-muted hover:text-danger"
+                    :aria-label="`Remove ${file.name}`"
+                >
+                    &times;
+                </button>
+            </li>
+        </ul>
+    </div>
+</template>
+EOF
+
+cat <<'EOF' > resources/js/Components/ForumAttachments.vue
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+
+const props = defineProps({
+    attachments: {
+        type: Array,
+        default: () => [],
+    },
+    canRemove: {
+        type: Boolean,
+        default: false,
+    },
+});
+
+const emit = defineEmits(['remove']);
+
+const images = computed(() => props.attachments.filter((item) => item.preview_kind === 'image' && item.preview_url));
+const others = computed(() => props.attachments.filter((item) => !(item.preview_kind === 'image' && item.preview_url)));
+
+const activePreview = ref(null);
+const textContent = ref('');
+const textLoading = ref(false);
+const textTruncated = ref(false);
+const textError = ref('');
+
+const activeImageIndex = computed(() => {
+    if (!activePreview.value || activePreview.value.preview_kind !== 'image') return -1;
+    return images.value.findIndex((item) => item.id === activePreview.value.id);
+});
+
+const openPreview = async (item) => {
+    activePreview.value = item;
+    textContent.value = '';
+    textTruncated.value = false;
+    textError.value = '';
+
+    if (item.preview_kind === 'text' && item.preview_url) {
+        textLoading.value = true;
+        try {
+            const res = await fetch(item.preview_url, { credentials: 'same-origin' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const raw = await res.text();
+            const maxChars = 200000;
+            if (raw.length > maxChars) {
+                textContent.value = raw.slice(0, maxChars);
+                textTruncated.value = true;
+            } else {
+                textContent.value = raw;
+            }
+        } catch {
+            textError.value = 'Could not load text preview. Use Download instead.';
+        } finally {
+            textLoading.value = false;
+        }
+    }
+};
+
+const closePreview = () => {
+    activePreview.value = null;
+    textContent.value = '';
+    textTruncated.value = false;
+    textError.value = '';
+};
+
+const stepImage = (delta) => {
+    const idx = activeImageIndex.value;
+    if (idx === -1 || images.value.length < 2) return;
+    const nextIdx = (idx + delta + images.value.length) % images.value.length;
+    activePreview.value = images.value[nextIdx];
+};
+
+const onKeydown = (event) => {
+    if (!activePreview.value) return;
+    if (event.key === 'Escape') closePreview();
+    if (event.key === 'ArrowRight') stepImage(1);
+    if (event.key === 'ArrowLeft') stepImage(-1);
+};
+
+onMounted(() => window.addEventListener('keydown', onKeydown));
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
+</script>
+
+<template>
+    <div v-if="attachments.length" class="space-y-3 border-t border-line px-4 py-3">
+        <!-- Image Grid -->
+        <div v-if="images.length" class="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+            <div
+                v-for="img in images"
+                :key="img.id"
+                class="group relative overflow-hidden rounded-md border border-line bg-canvas-inset"
+            >
+                <button
+                    type="button"
+                    @click="openPreview(img)"
+                    class="block aspect-video w-full overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    :title="`Preview ${img.original_name}`"
+                >
+                    <img
+                        :src="img.preview_url"
+                        :alt="img.original_name"
+                        loading="lazy"
+                        class="h-full w-full object-cover transition duration-150 group-hover:scale-[1.02]"
+                    />
+                </button>
+                <div class="flex items-center justify-between gap-1.5 border-t border-line bg-surface px-2 py-1 text-xs">
+                    <span class="min-w-0 truncate text-ink-muted" :title="img.original_name">{{ img.original_name }}</span>
+                    <div class="flex shrink-0 items-center gap-1">
+                        <a
+                            :href="img.download_url"
+                            class="text-link hover:underline"
+                            :title="`Download ${img.original_name} (${img.size_label})`"
+                        >
+                            Save
+                        </a>
+                        <button
+                            v-if="canRemove"
+                            type="button"
+                            @click="emit('remove', img)"
+                            class="text-ink-subtle hover:text-danger"
+                            :aria-label="`Remove ${img.original_name}`"
+                            title="Remove attachment"
+                        >
+                            &times;
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Non-Image Files -->
+        <ul v-if="others.length" class="space-y-2">
+            <li
+                v-for="item in others"
+                :key="item.id"
+                class="rounded-md border border-line bg-canvas-inset px-3 py-2"
+            >
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="flex min-w-0 items-center gap-2">
+                        <span class="shrink-0 rounded border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
+                            {{ item.extension || 'file' }}
+                        </span>
+                        <span class="min-w-0 truncate font-medium text-ink" :title="item.original_name">
+                            {{ item.original_name }}
+                        </span>
+                        <span class="shrink-0 text-ink-subtle">{{ item.size_label }}</span>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-2">
+                        <button
+                            v-if="item.preview_url && item.preview_kind !== 'audio'"
+                            type="button"
+                            @click="openPreview(item)"
+                            class="rounded-md border border-line bg-btn-bg px-2 py-0.5 font-medium text-ink hover:bg-btn-hover"
+                        >
+                            Preview
+                        </button>
+                        <a
+                            :href="item.download_url"
+                            class="rounded-md border border-line bg-btn-bg px-2 py-0.5 font-medium text-link hover:bg-btn-hover"
+                        >
+                            Download
+                        </a>
+                        <button
+                            v-if="canRemove"
+                            type="button"
+                            @click="emit('remove', item)"
+                            class="rounded-md border border-line bg-btn-bg px-2 py-0.5 font-medium text-danger hover:bg-btn-hover"
+                        >
+                            Remove
+                        </button>
+                    </div>
+                </div>
+                <audio
+                    v-if="item.preview_kind === 'audio' && item.preview_url"
+                    :src="item.preview_url"
+                    controls
+                    preload="metadata"
+                    class="mt-2 h-8 w-full"
+                />
+            </li>
+        </ul>
+
+        <!-- Preview Modal -->
+        <Teleport to="body">
+            <div
+                v-if="activePreview"
+                class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 sm:p-6"
+                @click.self="closePreview"
+            >
+                <div class="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-2xl">
+                    <div class="flex items-center justify-between gap-2 border-b border-line bg-canvas-inset px-3 py-2 text-xs">
+                        <div class="min-w-0 truncate">
+                            <span class="font-semibold text-ink">{{ activePreview.original_name }}</span>
+                            <span class="ml-2 text-ink-subtle">{{ activePreview.size_label }}</span>
+                        </div>
+                        <div class="flex shrink-0 items-center gap-2">
+                            <a
+                                :href="activePreview.download_url"
+                                class="rounded-md border border-line bg-btn-bg px-2.5 py-1 font-medium text-link hover:bg-btn-hover"
+                            >
+                                Download
+                            </a>
+                            <button
+                                type="button"
+                                @click="closePreview"
+                                class="rounded-md border border-line bg-btn-bg px-2.5 py-1 font-medium text-ink hover:bg-btn-hover"
+                            >
+                                Close
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="relative flex flex-1 items-center justify-center overflow-auto bg-canvas p-3">
+                        <template v-if="activePreview.preview_kind === 'image'">
+                            <button
+                                v-if="images.length > 1"
+                                type="button"
+                                @click="stepImage(-1)"
+                                class="absolute left-3 top-1/2 -translate-y-1/2 rounded-full border border-line bg-surface/90 px-2.5 py-1.5 text-sm font-bold text-ink hover:bg-btn-hover"
+                                aria-label="Previous image"
+                            >
+                                &lsaquo;
+                            </button>
+                            <img
+                                :src="activePreview.preview_url"
+                                :alt="activePreview.original_name"
+                                class="max-h-[78vh] max-w-full rounded object-contain"
+                            />
+                            <button
+                                v-if="images.length > 1"
+                                type="button"
+                                @click="stepImage(1)"
+                                class="absolute right-3 top-1/2 -translate-y-1/2 rounded-full border border-line bg-surface/90 px-2.5 py-1.5 text-sm font-bold text-ink hover:bg-btn-hover"
+                                aria-label="Next image"
+                            >
+                                &rsaquo;
+                            </button>
+                        </template>
+
+                        <video
+                            v-else-if="activePreview.preview_kind === 'video'"
+                            :src="activePreview.preview_url"
+                            controls
+                            autoplay
+                            class="max-h-[78vh] w-full rounded bg-black"
+                        />
+
+                        <iframe
+                            v-else-if="activePreview.preview_kind === 'pdf'"
+                            :src="activePreview.preview_url"
+                            :title="activePreview.original_name"
+                            class="h-[78vh] w-full rounded border border-line bg-white"
+                        />
+
+                        <div v-else-if="activePreview.preview_kind === 'text'" class="w-full max-h-[78vh] overflow-auto">
+                            <p v-if="textLoading" class="p-4 text-sm text-ink-muted">Loading preview...</p>
+                            <p v-else-if="textError" class="p-4 text-sm text-danger">{{ textError }}</p>
+                            <template v-else>
+                                <p v-if="textTruncated" class="mb-2 text-xs text-ink-subtle">
+                                    Showing first 200 KB. Download to view the full file.
+                                </p>
+                                <pre class="whitespace-pre-wrap break-words rounded border border-line bg-canvas-inset p-3 font-mono text-xs text-ink">{{ textContent }}</pre>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </Teleport>
+    </div>
+</template>
+EOF
+
+# 4. Syntax check & inspect routes
+PHP_BIN=$(command -v /opt/lampp/bin/php || command -v php)
+"$PHP_BIN" -l routes/web.php
+"$PHP_BIN" -l app/Http/Controllers/ForumController.php
+php artisan route:list --name=forum.attachments
+
+echo "=== Forum/Show.vue (lines 248-277) ==="
+nl -ba resources/js/Pages/Forum/Show.vue | sed -n '248,277p'
+
+echo "=== Forum/Index.vue (props, thread form & thread list row) ==="
+grep -nE "defineProps|threadForm|submitThread|showThreadModal|posts_count|New thread" resources/js/Pages/Forum/Index.vue
+Forum attachment routes already present — skipped routes/web.php.
+No syntax errors detected in routes/web.php
+No syntax errors detected in app/Http/Controllers/ForumController.php
+
+   ERROR  Your application doesn't have any routes matching the given criteria.  
+
+=== Forum/Show.vue (lines 248-277) ===
+   248	        </section>
+   249	
+   250	        <!-- Reply Composer Box -->
+   251	        <section class="mt-4 overflow-hidden rounded-md border border-line bg-surface">
+   252	            <div class="border-b border-line bg-canvas-inset px-3 py-2 text-sm font-semibold text-ink">
+   253	                Add a reply
+   254	            </div>
+   255	            <div v-if="!canReply" class="p-4 text-center text-xs text-ink-subtle">
+   256	                This thread is locked. Only Admins and Super Admins can reply.
+   257	            </div>
+   258	            <form v-else @submit.prevent="submitReply" class="space-y-2.5 p-3">
+   259	                <textarea
+   260	                    v-model="replyForm.body"
+   261	                    rows="3"
+   262	                    required
+   263	                    placeholder="Leave a comment…"
+   264	                    class="block w-full rounded-md border border-line bg-canvas px-3 py-2 text-base text-ink outline-none focus:border-link sm:text-sm"
+   265	                />
+   266	                <p v-if="replyForm.errors.body" class="text-xs text-danger">{{ replyForm.errors.body }}</p>
+   267	                <div class="flex items-center justify-between">
+   268	                    <span v-if="thread.is_locked && canModerate" class="text-xs text-amber-700 dark:text-amber-300">Moderator override</span>
+   269	                    <span v-else />
+   270	                    <button type="submit" :disabled="replyForm.processing" class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60">
+   271	                        {{ replyForm.processing ? 'Posting…' : 'Comment' }}
+   272	                    </button>
+   273	                </div>
+   274	            </form>
+   275	        </section>
+   276	    </AppLayout>
+   277	</template>
+=== Forum/Index.vue (props, thread form & thread list row) ===
+11:const props = defineProps({
+28:const threadForm = useForm({
+71:    threadForm.clearErrors();
+72:    threadForm.reset();
+77:    threadForm.category_id = preferred;
+81:const submitThread = () => {
+82:    threadForm.post('/forum/threads', {
+85:            threadForm.reset();
+199:                New thread
+341:                                {{ thread.posts_count }} {{ thread.posts_count === 1 ? 'reply' : 'replies' }}
+412:                                    {{ thread.posts_count }}
+453:                    <h3 class="text-base font-semibold text-ink">New thread</h3>
+457:                <form @submit.prevent="submitThread" class="space-y-3 p-4">
+460:                        <select v-model="threadForm.category_id" required class="mt-1 block w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-base text-ink outline-none focus:border-link sm:text-sm">
+465:                        <p v-if="threadForm.errors.category_id" class="mt-1 text-xs text-danger">{{ threadForm.errors.category_id }}</p>
+469:                        <input v-model="threadForm.title" type="text" required maxlength="180" placeholder="Add a title" class="mt-1 block w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-base text-ink outline-none focus:border-link sm:text-sm" />
+470:                        <p v-if="threadForm.errors.title" class="mt-1 text-xs text-danger">{{ threadForm.errors.title }}</p>
+474:                        <textarea v-model="threadForm.body" rows="6" required placeholder="Leave a message…" class="mt-1 block w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-base text-ink outline-none focus:border-link sm:text-sm" />
+475:                        <p v-if="threadForm.errors.body" class="mt-1 text-xs text-danger">{{ threadForm.errors.body }}</p>
+478:                        <input v-model="threadForm.is_pinned" type="checkbox" class="rounded border-line text-accent focus:ring-accent" />
+483:                        <button type="submit" :disabled="threadForm.processing" class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60">
+484:                            {{ threadForm.processing ? 'Publishing…' : 'Submit thread' }}
 yushie@Samsung:/opt/lampp/htdocs/gog$ 
