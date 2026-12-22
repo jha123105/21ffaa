@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Enums\UserRole;
 use App\Models\ChatAttachment;
 use App\Models\DriveFile;
+use App\Models\MountedDirectory;
 use App\Models\Setting;
 use App\Services\DriveThumbnailService;
 use App\Services\HubStorageService;
+use App\Services\MountedDirectoryService;
 use App\Support\UploadLimits;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,7 +23,7 @@ use Inertia\Response;
 
 class SettingsController extends Controller
 {
-    public function index(Request $request, HubStorageService $storage, DriveThumbnailService $thumbs): Response
+    public function index(Request $request, HubStorageService $storage, DriveThumbnailService $thumbs, MountedDirectoryService $mounts): Response
     {
         $user = $request->user();
         $isSuperAdmin = $user->hasRole(UserRole::SuperAdmin->value);
@@ -82,6 +84,9 @@ class SettingsController extends Controller
                 'chat_attachments_count' => Schema::hasTable('chat_attachments') ? ChatAttachment::count() : 0,
                 'files_outside_current' => $storage->countFilesOutside($storage->currentRoot()),
             ] : null,
+            'mountedDirectories' => $isSuperAdmin && Schema::hasTable('mounted_directories')
+                ? MountedDirectory::query()->orderBy('name')->get()->map(fn (MountedDirectory $m) => $mounts->mountSummary($m))->values()
+                : [],
             'uploadSettings' => $isSuperAdmin ? [
                 'max_upload_size_mb' => UploadLimits::configuredMb(),
                 'chat_max_upload_size_mb' => UploadLimits::chatConfiguredMb(),

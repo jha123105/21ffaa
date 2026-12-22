@@ -6,10 +6,12 @@ use App\Enums\UserRole;
 use App\Models\DriveFile;
 use App\Models\Folder;
 use App\Models\FolderPermission;
+use App\Models\MountedDirectory;
 use App\Models\User;
 use App\Services\DriveAccessService;
 use App\Services\DriveThumbnailService;
 use App\Services\HubStorageService;
+use App\Services\MountedDirectoryService;
 use App\Support\UploadLimits;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,10 +25,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class DriveController extends Controller
 {
-    public function index(Request $request, DriveAccessService $access, DriveThumbnailService $thumbs): Response
+    public function index(Request $request, DriveAccessService $access, DriveThumbnailService $thumbs, MountedDirectoryService $mounts): Response
     {
         $user = $request->user();
         $isAdmin = $access->isAdmin($user);
+        $isSuperAdmin = $user->hasRole(UserRole::SuperAdmin->value);
         $search = trim((string) $request->query('search', ''));
         $folderId = $request->query('folder');
         $currentFolder = null;
@@ -178,6 +181,16 @@ class DriveController extends Controller
             }),
             'folderPermissions' => $folderPermissions,
             'assignableUsers' => $assignableUsers,
+            'isSuperAdmin' => $isSuperAdmin,
+            'mountedDirectories' => ($isSuperAdmin && $currentFolder === null)
+                ? MountedDirectory::query()
+                    ->where('is_enabled', true)
+                    ->when($search !== '', fn ($q) => $q->where('name', 'like', "%{$search}%"))
+                    ->orderBy('name')
+                    ->get()
+                    ->map(fn (MountedDirectory $m) => $mounts->mountSummary($m))
+                    ->values()
+                : [],
         ]);
     }
 

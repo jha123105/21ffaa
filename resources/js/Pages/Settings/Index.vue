@@ -17,6 +17,7 @@ const props = defineProps({
     hubSettings: Object,
     storageSettings: Object,
     uploadSettings: Object,
+    mountedDirectories: { type: Array, default: () => [] },
     systemInfo: Object,
 });
 
@@ -254,6 +255,80 @@ const tabs = [
     { id: 'security', label: 'Password & sessions' },
     ...(props.isSuperAdmin ? [{ id: 'hub', label: 'Hub administration' }] : []),
 ];
+const addMountForm = useForm({
+    name: '',
+    root_path: '',
+    allow_write: true,
+});
+
+const editingMountId = ref(null);
+const editMountForm = useForm({
+    name: '',
+    root_path: '',
+    allow_write: true,
+    is_enabled: true,
+});
+const removingMountId = ref(null);
+
+const submitAddMount = () => {
+    addMountForm.post('/settings/mounts', {
+        preserveScroll: true,
+        onSuccess: (p) => {
+            if (!p?.props?.flash?.error) {
+                addMountForm.reset('name', 'root_path');
+                addMountForm.allow_write = true;
+            }
+        },
+    });
+};
+
+const startEditMount = (mount) => {
+    editingMountId.value = mount.id;
+    editMountForm.clearErrors();
+    editMountForm.name = mount.name;
+    editMountForm.root_path = mount.root_path;
+    editMountForm.allow_write = Boolean(mount.allow_write);
+    editMountForm.is_enabled = Boolean(mount.is_enabled);
+};
+
+const cancelEditMount = () => {
+    editingMountId.value = null;
+    editMountForm.clearErrors();
+};
+
+const submitEditMount = (mount) => {
+    editMountForm.patch(`/settings/mounts/${mount.id}`, {
+        preserveScroll: true,
+        onSuccess: (p) => {
+            if (!p?.props?.flash?.error) {
+                editingMountId.value = null;
+            }
+        },
+    });
+};
+
+const removeMount = async (mount) => {
+    const ok = await confirm({
+        title: `Remove "${mount.name}" from Drive?`,
+        message: `This only unmounts the shortcut from Drive (${mount.root_path}). Your files on disk will NOT be deleted or modified.`,
+        confirmText: 'Remove shortcut',
+        variant: 'warning',
+    });
+    if (!ok) return;
+
+    removingMountId.value = mount.id;
+    router.delete(`/settings/mounts/${mount.id}`, {
+        preserveScroll: true,
+        onFinish: () => {
+            if (removingMountId.value === mount.id) {
+                removingMountId.value = null;
+            }
+            if (editingMountId.value === mount.id) {
+                editingMountId.value = null;
+            }
+        },
+    });
+};
 </script>
 
 <template>
@@ -676,6 +751,209 @@ const tabs = [
                                         class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-sm font-medium text-ink hover:bg-btn-hover disabled:opacity-60"
                                     >
                                         {{ resettingStorage ? 'Resetting…' : 'Reset to default' }}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </section>
+
+                    <!-- Custom Directories Card (Super Admin only) -->
+                    <section v-if="storageSettings" class="overflow-hidden rounded-md border border-line bg-surface">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-inset px-4 py-2.5">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <h2 class="text-base font-semibold text-ink">Custom directories</h2>
+                                <span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold leading-none text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300">
+                                    Super Admin only
+                                </span>
+                            </div>
+                            <span class="rounded-full border border-line bg-surface px-2 py-0.5 text-xs font-medium leading-none text-ink-muted">
+                                {{ mountedDirectories.length }} mounted
+                            </span>
+                        </div>
+
+                        <div class="space-y-4 p-4">
+                            <p class="text-xs text-ink-subtle">
+                                Mount existing local folders (such as a large media library) directly inside <strong>Drive</strong> without moving or copying files. Only Super Admins can see or access these folders. Removing a shortcut never deletes files on disk.
+                            </p>
+
+                            <!-- Existing mounted directories -->
+                            <div v-if="mountedDirectories.length" class="divide-y divide-line overflow-hidden rounded-md border border-line">
+                                <div v-for="mount in mountedDirectories" :key="mount.id" class="bg-canvas p-3">
+                                    <!-- View mode -->
+                                    <div v-if="editingMountId !== mount.id" class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                                        <div class="min-w-0 space-y-1">
+                                            <div class="flex flex-wrap items-center gap-1.5">
+                                                <span class="truncate text-sm font-semibold text-ink">{{ mount.name }}</span>
+                                                <span
+                                                    class="rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-none"
+                                                    :class="
+                                                        mount.is_enabled
+                                                            ? 'border-accent-line bg-accent-soft text-accent-ink'
+                                                            : 'border-line bg-surface text-ink-muted'
+                                                    "
+                                                >
+                                                    {{ mount.is_enabled ? 'Enabled' : 'Disabled' }}
+                                                </span>
+                                                <span
+                                                    class="rounded-full border px-2 py-0.5 text-[11px] font-semibold leading-none"
+                                                    :class="
+                                                        mount.effective_writable
+                                                            ? 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/60 dark:text-sky-300'
+                                                            : 'border-line bg-surface text-ink-muted'
+                                                    "
+                                                >
+                                                    {{ mount.allow_write ? (mount.is_writable ? 'Read & write' : 'Write blocked by OS') : 'Read-only' }}
+                                                </span>
+                                                <span
+                                                    v-if="!mount.accessible"
+                                                    class="rounded-full border border-danger-line bg-danger-soft px-2 py-0.5 text-[11px] font-semibold leading-none text-danger"
+                                                >
+                                                    Inaccessible
+                                                </span>
+                                            </div>
+                                            <p class="break-all font-mono text-xs text-ink-subtle">{{ mount.root_path }}</p>
+                                            <p v-if="mount.free_space_human" class="text-[11px] text-ink-muted">
+                                                Disk: {{ mount.free_space_human }} free
+                                                <template v-if="mount.total_space_human"> / {{ mount.total_space_human }} total</template>
+                                            </p>
+                                        </div>
+
+                                        <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+                                            <Link
+                                                v-if="mount.is_enabled"
+                                                :href="mount.url"
+                                                class="rounded-md bg-accent px-2.5 py-1 text-xs font-semibold text-on-accent hover:bg-accent-hover"
+                                            >
+                                                Open
+                                            </Link>
+                                            <button
+                                                type="button"
+                                                @click="startEditMount(mount)"
+                                                class="rounded-md border border-line bg-btn-bg px-2.5 py-1 text-xs font-medium text-ink hover:bg-btn-hover"
+                                            >
+                                                Edit
+                                            </button>
+                                            <button
+                                                type="button"
+                                                :disabled="removingMountId === mount.id"
+                                                @click="removeMount(mount)"
+                                                class="rounded-md border border-danger-line bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger hover:opacity-90 disabled:opacity-50"
+                                            >
+                                                {{ removingMountId === mount.id ? 'Removing…' : 'Remove' }}
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <!-- Edit mode -->
+                                    <form v-else @submit.prevent="submitEditMount(mount)" class="space-y-3">
+                                        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                            <div>
+                                                <label class="block text-xs font-semibold text-ink">Display name</label>
+                                                <input
+                                                    v-model="editMountForm.name"
+                                                    type="text"
+                                                    required
+                                                    maxlength="80"
+                                                    class="mt-1 block w-full rounded-md border border-line bg-surface px-3 py-1.5 text-sm text-ink outline-none focus:border-link focus:ring-2 focus:ring-link/25"
+                                                />
+                                                <p v-if="editMountForm.errors.name" class="mt-1 text-xs text-danger">{{ editMountForm.errors.name }}</p>
+                                            </div>
+                                            <div>
+                                                <label class="block text-xs font-semibold text-ink">Absolute Linux path</label>
+                                                <input
+                                                    v-model="editMountForm.root_path"
+                                                    type="text"
+                                                    required
+                                                    maxlength="450"
+                                                    class="mt-1 block w-full rounded-md border border-line bg-surface px-3 py-1.5 font-mono text-sm text-ink outline-none focus:border-link focus:ring-2 focus:ring-link/25"
+                                                />
+                                                <p v-if="editMountForm.errors.root_path" class="mt-1 text-xs text-danger">{{ editMountForm.errors.root_path }}</p>
+                                            </div>
+                                        </div>
+                                        <div class="flex flex-wrap gap-4">
+                                            <label class="flex cursor-pointer items-center gap-2 text-xs text-ink">
+                                                <input
+                                                    v-model="editMountForm.allow_write"
+                                                    type="checkbox"
+                                                    class="rounded border-line text-accent focus:ring-accent"
+                                                />
+                                                Allow upload, rename &amp; delete
+                                            </label>
+                                            <label class="flex cursor-pointer items-center gap-2 text-xs text-ink">
+                                                <input
+                                                    v-model="editMountForm.is_enabled"
+                                                    type="checkbox"
+                                                    class="rounded border-line text-accent focus:ring-accent"
+                                                />
+                                                Enabled in Drive
+                                            </label>
+                                        </div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <button
+                                                type="submit"
+                                                :disabled="editMountForm.processing"
+                                                class="rounded-md bg-accent px-3 py-1 text-xs font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60"
+                                            >
+                                                {{ editMountForm.processing ? 'Saving…' : 'Save changes' }}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                @click="cancelEditMount"
+                                                class="rounded-md border border-line bg-btn-bg px-3 py-1 text-xs font-medium text-ink hover:bg-btn-hover"
+                                            >
+                                                Cancel
+                                            </button>
+                                        </div>
+                                    </form>
+                                </div>
+                            </div>
+
+                            <!-- Add new directory form -->
+                            <form @submit.prevent="submitAddMount" class="max-w-2xl space-y-3 border-t border-line pt-4">
+                                <h3 class="text-sm font-semibold text-ink">Add custom directory</h3>
+                                <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                    <div>
+                                        <label class="block text-xs font-semibold text-ink">Label in Drive</label>
+                                        <input
+                                            v-model="addMountForm.name"
+                                            type="text"
+                                            required
+                                            maxlength="80"
+                                            placeholder="e.g. Media Library"
+                                            class="mt-1 block w-full rounded-md border border-line bg-canvas px-3 py-1.5 text-sm text-ink outline-none placeholder:text-ink-subtle/70 focus:border-link focus:ring-2 focus:ring-link/25"
+                                        />
+                                        <p v-if="addMountForm.errors.name" class="mt-1 text-xs text-danger">{{ addMountForm.errors.name }}</p>
+                                    </div>
+                                    <div>
+                                        <label class="block text-xs font-semibold text-ink">Folder path on server</label>
+                                        <input
+                                            v-model="addMountForm.root_path"
+                                            type="text"
+                                            required
+                                            maxlength="450"
+                                            placeholder="e.g. /home/yushie/Videos"
+                                            class="mt-1 block w-full rounded-md border border-line bg-canvas px-3 py-1.5 font-mono text-sm text-ink outline-none placeholder:text-ink-subtle/70 focus:border-link focus:ring-2 focus:ring-link/25"
+                                        />
+                                        <p v-if="addMountForm.errors.root_path" class="mt-1 text-xs text-danger">{{ addMountForm.errors.root_path }}</p>
+                                    </div>
+                                </div>
+
+                                <label class="flex cursor-pointer items-center gap-2 text-xs text-ink">
+                                    <input
+                                        v-model="addMountForm.allow_write"
+                                        type="checkbox"
+                                        class="rounded border-line text-accent focus:ring-accent"
+                                    />
+                                    Allow upload, new folder, rename, and delete inside this directory
+                                </label>
+
+                                <div>
+                                    <button
+                                        type="submit"
+                                        :disabled="addMountForm.processing"
+                                        class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60"
+                                    >
+                                        {{ addMountForm.processing ? 'Adding…' : 'Add directory' }}
                                     </button>
                                 </div>
                             </form>

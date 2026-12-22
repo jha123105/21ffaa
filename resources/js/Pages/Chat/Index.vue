@@ -1893,8 +1893,21 @@ onBeforeUnmount(() => {
 
                 <!-- Messages Stream -->
                 <div ref="scrollEl" class="min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3 sm:px-5">
-                    <div v-if="loadingThread" class="flex h-full items-center justify-center text-sm text-ink-subtle">
-                        Loading messages…
+                    <div v-if="loadingThread" role="status" aria-label="Loading messages" class="flex h-full flex-col justify-end gap-4 py-2">
+                        <div class="flex items-start gap-2">
+                            <div class="gog-skeleton h-7 w-7 shrink-0 rounded-full" />
+                            <div class="gog-skeleton h-12 w-52 max-w-[75%] rounded-2xl" />
+                        </div>
+                        <div class="flex justify-end">
+                            <div class="gog-skeleton h-10 w-44 max-w-[70%] rounded-2xl" />
+                        </div>
+                        <div class="flex items-start gap-2">
+                            <div class="gog-skeleton h-7 w-7 shrink-0 rounded-full" />
+                            <div class="gog-skeleton h-16 w-64 max-w-[80%] rounded-2xl" />
+                        </div>
+                        <div class="flex justify-end">
+                            <div class="gog-skeleton h-11 w-40 max-w-[65%] rounded-2xl" />
+                        </div>
                     </div>
 
                     <template v-else>

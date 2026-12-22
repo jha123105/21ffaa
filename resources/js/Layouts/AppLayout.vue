@@ -4,8 +4,10 @@ import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import BrandLogo from '@/Components/BrandLogo.vue';
 import ConfirmModal from '@/Components/ConfirmModal.vue';
+import PageLoadingSkeleton from '@/Components/PageLoadingSkeleton.vue';
 import UserAvatar from '@/Components/UserAvatar.vue';
 import { useConfirm } from '@/composables/useConfirm';
+import { usePageLoading } from '@/composables/usePageLoading';
 import { useTheme } from '@/composables/useTheme';
 
 const props = defineProps({
@@ -22,6 +24,7 @@ const props = defineProps({
 const page = usePage();
 const { isDark, syncTheme, toggleTheme } = useTheme();
 const { confirm } = useConfirm();
+const { showSkeleton, targetPath, targetMeta } = usePageLoading();
 const accountSheetOpen = ref(false);
 const noticeDismissed = ref(false);
 
@@ -83,10 +86,16 @@ const mobileTabs = [
 ];
 
 const isActive = (href) => {
-    const current = page.url.split('?')[0];
+    const current = (targetPath.value || page.url).split('?')[0];
     if (href === '/dashboard') return current === '/dashboard' || current === '/';
     return current === href || current.startsWith(`${href}/`);
 };
+
+const displayTitle = computed(() =>
+    showSkeleton.value && targetMeta.value.kind !== 'generic'
+        ? targetMeta.value.label
+        : props.title
+);
 
 const roleBadgeClass = computed(() => {
     if (isSuperAdmin.value) {
@@ -153,15 +162,22 @@ onMounted(() => {
                             {{ appName }}
                         </Link>
                         <span class="hidden text-ink-subtle sm:inline">/</span>
-                        <h1 class="truncate font-semibold text-ink">
-                            {{ title }}
+                        <h1 class="inline-flex min-w-0 items-center gap-2 truncate font-semibold text-ink">
+                            <span class="truncate">{{ displayTitle }}</span>
+                            <span
+                                v-if="showSkeleton"
+                                class="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-line border-t-accent"
+                                aria-hidden="true"
+                            />
                         </h1>
                     </div>
                 </div>
 
                 <!-- Right Controls -->
                 <div class="flex shrink-0 items-center gap-1.5">
-                    <slot name="actions" />
+                    <div v-show="!showSkeleton" class="flex items-center gap-1.5">
+                        <slot name="actions" />
+                    </div>
 
                     <button
                         type="button"
@@ -276,13 +292,34 @@ onMounted(() => {
             v-if="props.fullBleed"
             class="h-[calc(100dvh-3rem-3.5rem-env(safe-area-inset-bottom))] w-full overflow-hidden lg:h-[calc(100dvh-5.85rem)]"
         >
-            <slot />
+            <div v-show="!showSkeleton" class="h-full w-full">
+                <slot />
+            </div>
+            <div
+                v-if="showSkeleton"
+                class="h-full w-full"
+                :class="targetMeta.kind === 'chat' ? '' : 'overflow-y-auto px-3 pt-3 pb-4 sm:px-5 lg:px-6 lg:pt-4'"
+            >
+                <PageLoadingSkeleton
+                    :kind="targetMeta.kind"
+                    :label="targetMeta.label"
+                    :in-full-bleed="true"
+                />
+            </div>
         </main>
         <main
             v-else
             class="w-full px-3 pb-[calc(4.5rem+env(safe-area-inset-bottom))] pt-3 sm:px-5 lg:px-6 lg:pb-8 lg:pt-4"
         >
-            <slot />
+            <div v-show="!showSkeleton">
+                <slot />
+            </div>
+            <PageLoadingSkeleton
+                v-if="showSkeleton"
+                :kind="targetMeta.kind"
+                :label="targetMeta.label"
+                :in-full-bleed="false"
+            />
         </main>
 
         <!-- Mobile Bottom Navigation Bar (5 clean tabs) -->

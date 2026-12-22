@@ -24,6 +24,8 @@ const props = defineProps({
     files: Array,
     folderPermissions: Array,
     assignableUsers: Array,
+    isSuperAdmin: { type: Boolean, default: false },
+    mountedDirectories: { type: Array, default: () => [] },
 });
 
 const readStored = (key, fallback) => {
@@ -609,6 +611,81 @@ const visibilityBadgeClass = (visibility) =>
                     </p>
                 </div>
             </div>
+
+            <!-- Super Admin Custom Directories -->
+            <section
+                v-if="isSuperAdmin && !currentFolder && ((mountedDirectories?.length ?? 0) > 0 || !search)"
+                class="overflow-hidden rounded-md border border-line bg-surface"
+            >
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-inset px-3.5 py-2 sm:px-4">
+                    <div class="flex min-w-0 items-center gap-2">
+                        <h2 class="text-sm font-semibold text-ink">Custom directories</h2>
+                        <span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold leading-none text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300">
+                            Super Admin only
+                        </span>
+                    </div>
+                    <Link href="/settings" class="text-xs font-medium text-link hover:underline">
+                        Manage in Settings
+                    </Link>
+                </div>
+
+                <div
+                    v-if="mountedDirectories && mountedDirectories.length"
+                    class="grid grid-cols-1 gap-2.5 p-3 sm:grid-cols-2 sm:px-4 lg:grid-cols-3"
+                >
+                    <Link
+                        v-for="mount in mountedDirectories"
+                        :key="mount.id"
+                        :href="mount.url"
+                        class="group flex min-w-0 items-center gap-3 rounded-md border border-line bg-canvas p-3 transition hover:border-link/60 hover:bg-surface-muted/40"
+                    >
+                        <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-line bg-surface">
+                            <svg class="h-5 w-5 text-amber-500 dark:text-amber-400" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 6.75A2.75 2.75 0 0 1 5.75 4h3.9c.73 0 1.43.29 1.94.8l1.15 1.15c.23.23.54.35.86.35h4.65A2.75 2.75 0 0 1 21 9.05v8.2A2.75 2.75 0 0 1 18.25 20H5.75A2.75 2.75 0 0 1 3 17.25V6.75Z" />
+                            </svg>
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <p class="truncate text-sm font-semibold text-ink group-hover:text-link">{{ mount.name }}</p>
+                                <span
+                                    v-if="!mount.accessible"
+                                    class="shrink-0 rounded-full border border-danger-line bg-danger-soft px-1.5 py-0.5 text-[10px] font-semibold leading-none text-danger"
+                                >
+                                    Offline
+                                </span>
+                                <span
+                                    v-else
+                                    class="shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+                                    :class="
+                                        mount.effective_writable
+                                            ? 'border-accent-line bg-accent-soft text-accent-ink'
+                                            : 'border-line bg-surface text-ink-muted'
+                                    "
+                                >
+                                    {{ mount.effective_writable ? 'RW' : 'RO' }}
+                                </span>
+                            </div>
+                            <p class="truncate font-mono text-[11px] text-ink-subtle" :title="mount.root_path">
+                                {{ mount.root_path }}
+                            </p>
+                            <p v-if="mount.free_space_human" class="truncate text-[11px] text-ink-muted">
+                                {{ mount.free_space_human }} free
+                                <template v-if="mount.total_space_human"> / {{ mount.total_space_human }}</template>
+                            </p>
+                        </div>
+                    </Link>
+                </div>
+
+                <div v-else class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-xs text-ink-muted sm:px-4">
+                    <span>Mount an existing local media folder directly in Drive without moving or copying files.</span>
+                    <Link
+                        href="/settings"
+                        class="shrink-0 rounded-md border border-line bg-btn-bg px-2.5 py-1 font-medium text-ink hover:bg-btn-hover"
+                    >
+                        Add custom directory
+                    </Link>
+                </div>
+            </section>
 
             <!-- Header & Toolbar Card -->
             <section

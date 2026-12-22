@@ -8,6 +8,7 @@ use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DriveController;
 use App\Http\Controllers\ForumController;
+use App\Http\Controllers\MountedDirectoryController;
 use App\Models\IpAccessLog;
 use App\Models\IpRule;
 use App\Models\Setting;
@@ -52,6 +53,15 @@ Route::middleware('auth')->group(function () {
         Route::put('/uploads', [SettingsController::class, 'updateUploadSettings'])
             ->middleware('role:super-admin')
             ->name('uploads.update');
+        Route::post('/mounts', [MountedDirectoryController::class, 'storeMount'])
+            ->middleware('role:super-admin')
+            ->name('mounts.store');
+        Route::patch('/mounts/{mountedDirectory}', [MountedDirectoryController::class, 'updateMount'])
+            ->middleware('role:super-admin')
+            ->name('mounts.update');
+        Route::delete('/mounts/{mountedDirectory}', [MountedDirectoryController::class, 'destroyMount'])
+            ->middleware('role:super-admin')
+            ->name('mounts.destroy');
     });
 
     Route::get('/dashboard', function (Request $request, \App\Services\DriveAccessService $access) {
@@ -127,6 +137,20 @@ Route::middleware('auth')->group(function () {
         Route::get('/files/{driveFile}/thumbnail', [DriveController::class, 'thumbnail'])->name('files.thumbnail');
         Route::patch('/files/{driveFile}', [DriveController::class, 'updateFile'])->name('files.update');
         Route::delete('/files/{driveFile}', [DriveController::class, 'destroyFile'])->name('files.destroy');
+
+        Route::middleware('role:super-admin')
+            ->prefix('mounts')
+            ->name('mounts.')
+            ->group(function () {
+                Route::get('/{mountedDirectory}', [MountedDirectoryController::class, 'show'])->name('show');
+                Route::get('/{mountedDirectory}/stream', [MountedDirectoryController::class, 'stream'])->name('stream');
+                Route::get('/{mountedDirectory}/download', [MountedDirectoryController::class, 'download'])->name('download');
+                Route::get('/{mountedDirectory}/thumbnail', [MountedDirectoryController::class, 'thumbnail'])->name('thumbnail');
+                Route::post('/{mountedDirectory}/folders', [MountedDirectoryController::class, 'storeFolder'])->name('folders.store');
+                Route::post('/{mountedDirectory}/files', [MountedDirectoryController::class, 'storeFiles'])->name('files.store');
+                Route::patch('/{mountedDirectory}/rename', [MountedDirectoryController::class, 'rename'])->name('rename');
+                Route::delete('/{mountedDirectory}/item', [MountedDirectoryController::class, 'destroyItem'])->name('item.destroy');
+            });
     });
 
     Route::prefix('forum')->name('forum.')->group(function () {
