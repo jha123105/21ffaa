@@ -137,34 +137,6 @@ onMounted(() => {
             </form>
         </div>
 
-        <!-- Secondary Box -->
-        <div v-if="props.isLocal" class="mt-4 w-full max-w-[340px] rounded-md border border-line bg-canvas p-3 text-center">
-            <p class="mb-2 text-xs font-medium text-ink-subtle">Local dev quick fill</p>
-            <div class="flex flex-wrap justify-center gap-1.5">
-                <button
-                    type="button"
-                    @click="fillUsername('yushie31ph')"
-                    class="rounded-md border border-line bg-btn-bg px-2.5 py-1 text-sm font-medium text-ink hover:bg-btn-hover"
-                >
-                    yushie31ph
-                </button>
-                <button
-                    type="button"
-                    @click="fillUsername('yushie31ph1')"
-                    class="rounded-md border border-line bg-btn-bg px-2.5 py-1 text-sm font-medium text-ink hover:bg-btn-hover"
-                >
-                    yushie31ph1
-                </button>
-                <button
-                    type="button"
-                    @click="fillUsername('gianne')"
-                    class="rounded-md border border-line bg-btn-bg px-2.5 py-1 text-sm font-medium text-ink hover:bg-btn-hover"
-                >
-                    gianne
-                </button>
-            </div>
-        </div>
-
         <p class="mt-5 font-mono text-xs text-ink-subtle">
             Client IP: {{ props.clientIp }}
         </p>

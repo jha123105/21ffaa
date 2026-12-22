@@ -3,7 +3,10 @@ import { computed, ref, watch } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import { useConfirm } from '@/composables/useConfirm';
 import { useTheme } from '@/composables/useTheme';
+
+const { confirm } = useConfirm();
 
 const props = defineProps({
     isSuperAdmin: Boolean,
@@ -74,15 +77,29 @@ const saveHub = () => {
     hubForm.put('/settings/hub', { preserveScroll: true });
 };
 
-const saveStorage = () => {
+const saveStorage = async () => {
     if (
         storageForm.move_existing &&
-        storageTargetPreview.value !== props.storageSettings?.current_root &&
-        !confirm(
-            `Save storage directory as "${storageTargetPreview.value}" and move existing files into it?`
-        )
+        storageTargetPreview.value !== props.storageSettings?.current_root
     ) {
-        return;
+        const ok = await confirm({
+            title: 'Change directory & move files?',
+            message: `Save storage directory as "${storageTargetPreview.value}" and move existing files into it?`,
+            confirmText: 'Save & move files',
+            variant: 'warning',
+        });
+        if (!ok) return;
+    } else if (
+        storageTargetPreview.value &&
+        storageTargetPreview.value !== props.storageSettings?.current_root
+    ) {
+        const ok = await confirm({
+            title: 'Change storage directory?',
+            message: `Save storage directory as "${storageTargetPreview.value}"? Existing files stay readable from their previous location.`,
+            confirmText: 'Save directory',
+            variant: 'warning',
+        });
+        if (!ok) return;
     }
 
     storageForm.put('/settings/storage', {
@@ -96,15 +113,15 @@ const saveStorage = () => {
     });
 };
 
-const resetStorageToDefault = () => {
+const resetStorageToDefault = async () => {
     if (!props.storageSettings?.default_root) return;
-    if (
-        !confirm(
-            `Reset storage directory to default (${props.storageSettings.default_root})? Existing files stay readable from their current location.`
-        )
-    ) {
-        return;
-    }
+    const ok = await confirm({
+        title: 'Reset storage directory?',
+        message: `Reset storage directory to default (${props.storageSettings.default_root})? Existing files stay readable from their current location.`,
+        confirmText: 'Reset to default',
+        variant: 'warning',
+    });
+    if (!ok) return;
 
     resettingStorage.value = true;
     router.put(
@@ -125,14 +142,18 @@ const resetStorageToDefault = () => {
     );
 };
 
-const moveExistingFiles = () => {
+const moveExistingFiles = async () => {
     const count = props.storageSettings?.files_outside_current ?? 0;
     const dest = props.storageSettings?.current_root ?? '';
     if (!count || !dest) return;
 
-    if (!confirm(`Move ${count} file(s) from their previous directory into "${dest}"?`)) {
-        return;
-    }
+    const ok = await confirm({
+        title: 'Move existing files?',
+        message: `Move ${count} file(s) from their previous directory into "${dest}"?`,
+        confirmText: 'Move files',
+        variant: 'warning',
+    });
+    if (!ok) return;
 
     movingStorageFiles.value = true;
     router.post(
@@ -147,13 +168,25 @@ const moveExistingFiles = () => {
     );
 };
 
-const revokeSession = (session) => {
-    if (!confirm(`Sign out session on ${session.device} (${session.ip_address})?`)) return;
+const revokeSession = async (session) => {
+    const ok = await confirm({
+        title: 'Sign out session?',
+        message: `Sign out session on ${session.device} (${session.ip_address})?`,
+        confirmText: 'Sign out session',
+        variant: 'warning',
+    });
+    if (!ok) return;
     router.delete(`/settings/sessions/${session.id}`, { preserveScroll: true });
 };
 
-const revokeOtherSessions = () => {
-    if (!confirm('Sign out all other devices? Your current session stays signed in.')) return;
+const revokeOtherSessions = async () => {
+    const ok = await confirm({
+        title: 'Sign out all other devices?',
+        message: 'Sign out all other devices? Your current session stays signed in.',
+        confirmText: 'Sign out others',
+        variant: 'warning',
+    });
+    if (!ok) return;
     router.post('/settings/sessions/revoke-others', {}, { preserveScroll: true });
 };
 

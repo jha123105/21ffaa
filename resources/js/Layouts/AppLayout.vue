@@ -3,7 +3,9 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import BrandLogo from '@/Components/BrandLogo.vue';
+import ConfirmModal from '@/Components/ConfirmModal.vue';
 import UserAvatar from '@/Components/UserAvatar.vue';
+import { useConfirm } from '@/composables/useConfirm';
 import { useTheme } from '@/composables/useTheme';
 
 const props = defineProps({
@@ -19,6 +21,7 @@ const props = defineProps({
 
 const page = usePage();
 const { isDark, syncTheme, toggleTheme } = useTheme();
+const { confirm } = useConfirm();
 const accountSheetOpen = ref(false);
 const noticeDismissed = ref(false);
 
@@ -95,8 +98,15 @@ const roleBadgeClass = computed(() => {
     return 'bg-surface-muted text-ink-muted border-line';
 });
 
-const logout = () => {
+const logout = async () => {
     accountSheetOpen.value = false;
+    const ok = await confirm({
+        title: 'Sign out?',
+        message: `You will need to sign in again to access ${appName.value}.`,
+        confirmText: 'Sign out',
+        variant: 'warning',
+    });
+    if (!ok) return;
     router.post('/logout');
 };
 
@@ -385,5 +395,7 @@ onMounted(() => {
                 </div>
             </div>
         </div>
+
+        <ConfirmModal />
     </div>
 </template>

@@ -4,6 +4,9 @@ import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import UserAvatar from '@/Components/UserAvatar.vue';
+import { useConfirm } from '@/composables/useConfirm';
+
+const { confirm } = useConfirm();
 
 const props = defineProps({
     isSuperAdmin: Boolean,
@@ -100,13 +103,26 @@ const submitEdit = () => {
     });
 };
 
-const revokeSessions = (user) => {
-    if (!confirm(`Log out all active sessions for ${user.name}?`)) return;
+const revokeSessions = async (user) => {
+    const ok = await confirm({
+        title: 'Revoke all sessions?',
+        message: `Log out all active sessions for ${user.name}? They will need to sign in again.`,
+        confirmText: 'Log out sessions',
+        variant: 'warning',
+    });
+    if (!ok) return;
     router.post(`/admin/users/${user.id}/revoke-sessions`, {}, { preserveScroll: true });
 };
 
-const deleteUser = (user) => {
-    if (!confirm(`Delete account "${user.name}" (@${user.username}) permanently?`)) return;
+const deleteUser = async (user) => {
+    const ok = await confirm({
+        title: 'Delete account?',
+        message: `Delete account "${user.name}" (@${user.username}) permanently? This cannot be undone.`,
+        confirmText: 'Delete account',
+        variant: 'danger',
+        requireText: user.username || '',
+    });
+    if (!ok) return;
     router.delete(`/admin/users/${user.id}`, { preserveScroll: true });
 };
 

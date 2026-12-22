@@ -4,6 +4,9 @@ import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import UserAvatar from '@/Components/UserAvatar.vue';
+import { useConfirm } from '@/composables/useConfirm';
+
+const { confirm } = useConfirm();
 
 const props = defineProps({
     canModerate: Boolean,
@@ -92,8 +95,14 @@ const toggleLock = (thread) => {
     router.post(`/forum/threads/${thread.id}/lock`, {}, { preserveScroll: true });
 };
 
-const deleteThread = (thread) => {
-    if (!confirm(`Delete "${thread.title}" and all replies permanently?`)) return;
+const deleteThread = async (thread) => {
+    const ok = await confirm({
+        title: 'Delete thread?',
+        message: `Delete "${thread.title}" and all replies permanently? This cannot be undone.`,
+        confirmText: 'Delete thread',
+        variant: 'danger',
+    });
+    if (!ok) return;
     router.delete(`/forum/threads/${thread.id}`, { preserveScroll: true });
 };
 
@@ -146,8 +155,14 @@ const submitCategory = () => {
     });
 };
 
-const deleteCategory = (category) => {
-    if (!confirm(`Delete forum category "${category.name}"?`)) return;
+const deleteCategory = async (category) => {
+    const ok = await confirm({
+        title: 'Delete forum category?',
+        message: `Delete forum category "${category.name}"? This cannot be undone.`,
+        confirmText: 'Delete category',
+        variant: 'danger',
+    });
+    if (!ok) return;
     router.delete(`/forum/categories/${category.id}`, { preserveScroll: true });
 };
 

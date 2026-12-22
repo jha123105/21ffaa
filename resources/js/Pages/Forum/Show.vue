@@ -4,6 +4,9 @@ import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import UserAvatar from '@/Components/UserAvatar.vue';
+import { useConfirm } from '@/composables/useConfirm';
+
+const { confirm } = useConfirm();
 
 const props = defineProps({
     canModerate: Boolean,
@@ -56,8 +59,14 @@ const submitEditThread = () => {
 const togglePin = () => router.post(`/forum/threads/${props.thread.id}/pin`, {}, { preserveScroll: true });
 const toggleLock = () => router.post(`/forum/threads/${props.thread.id}/lock`, {}, { preserveScroll: true });
 
-const deleteThread = () => {
-    if (!confirm('Delete this thread and all its replies permanently?')) return;
+const deleteThread = async () => {
+    const ok = await confirm({
+        title: 'Delete thread?',
+        message: 'Delete this thread and all its replies permanently? This cannot be undone.',
+        confirmText: 'Delete thread',
+        variant: 'danger',
+    });
+    if (!ok) return;
     router.delete(`/forum/threads/${props.thread.id}`);
 };
 
@@ -92,8 +101,14 @@ const submitEditPost = (postId) => {
     });
 };
 
-const deletePost = (post) => {
-    if (!confirm('Delete this reply permanently?')) return;
+const deletePost = async (post) => {
+    const ok = await confirm({
+        title: 'Delete reply?',
+        message: 'Delete this reply permanently? This cannot be undone.',
+        confirmText: 'Delete reply',
+        variant: 'danger',
+    });
+    if (!ok) return;
     router.delete(`/forum/posts/${post.id}`, { preserveScroll: true });
 };
 

@@ -5,6 +5,9 @@ import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import UserAvatar from '@/Components/UserAvatar.vue';
 import { getEcho, readCsrfHeaders } from '@/echo';
+import { useConfirm } from '@/composables/useConfirm';
+
+const { confirm } = useConfirm();
 
 const props = defineProps({
     globalRoom: Object,
@@ -981,7 +984,13 @@ const saveEdit = async (message) => {
 };
 
 const deleteMessage = async (message) => {
-    if (!confirm('Delete this chat message permanently?')) return;
+    const ok = await confirm({
+        title: 'Delete message?',
+        message: 'Delete this chat message permanently? This cannot be undone.',
+        confirmText: 'Delete message',
+        variant: 'danger',
+    });
+    if (!ok) return;
     actionError.value = '';
     try {
         const res = await fetch(`/chat/messages/${message.id}`, {
@@ -1136,7 +1145,13 @@ const addGroupMember = async () => {
 const leaveGroupChat = async () => {
     const conv = activeConversation.value;
     if (!conv || conv.type !== 'group') return;
-    if (!confirm(`Leave "${conv.display_name}"?`)) return;
+    const ok = await confirm({
+        title: 'Leave group chat?',
+        message: `Leave "${conv.display_name}"? You will stop receiving messages from this group.`,
+        confirmText: 'Leave group',
+        variant: 'warning',
+    });
+    if (!ok) return;
     actionError.value = '';
 
     try {

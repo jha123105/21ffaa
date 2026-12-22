@@ -3,6 +3,9 @@ import { computed, ref } from 'vue';
 import { Link, router, useForm } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import { useConfirm } from '@/composables/useConfirm';
+
+const { confirm } = useConfirm();
 
 const props = defineProps({
     isAdmin: Boolean,
@@ -121,8 +124,14 @@ const submitFolder = () => {
     });
 };
 
-const deleteFolder = (folder) => {
-    if (!confirm(`Delete folder "${folder.name}" and ALL files/subfolders inside it?`)) return;
+const deleteFolder = async (folder) => {
+    const ok = await confirm({
+        title: 'Delete folder?',
+        message: `Delete folder "${folder.name}" and ALL files and subfolders inside it? This cannot be undone.`,
+        confirmText: 'Delete folder',
+        variant: 'danger',
+    });
+    if (!ok) return;
     router.delete(`/drive/folders/${folder.id}`, { preserveScroll: true });
 };
 
@@ -189,8 +198,14 @@ const submitRenameFile = () => {
     });
 };
 
-const deleteFile = (file) => {
-    if (!confirm(`Delete "${file.original_name}" permanently from private storage?`)) return;
+const deleteFile = async (file) => {
+    const ok = await confirm({
+        title: 'Delete file?',
+        message: `Delete "${file.original_name}" permanently from private storage? This cannot be undone.`,
+        confirmText: 'Delete file',
+        variant: 'danger',
+    });
+    if (!ok) return;
     router.delete(`/drive/files/${file.id}`, { preserveScroll: true });
 };
 
@@ -218,9 +233,15 @@ const editExistingPermission = (perm) => {
     permissionForm.can_upload = perm.can_upload;
 };
 
-const removePermission = (perm) => {
+const removePermission = async (perm) => {
     if (!props.currentFolder) return;
-    if (!confirm(`Remove custom permission for ${perm.user_name}?`)) return;
+    const ok = await confirm({
+        title: 'Remove permission?',
+        message: `Remove custom permission for ${perm.user_name}?`,
+        confirmText: 'Remove',
+        variant: 'warning',
+    });
+    if (!ok) return;
     router.delete(`/drive/folders/${props.currentFolder.id}/permissions/${perm.id}`, {
         preserveScroll: true,
     });

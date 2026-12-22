@@ -2,6 +2,9 @@
 import { ref } from 'vue';
 import { router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import { useConfirm } from '@/composables/useConfirm';
+
+const { confirm } = useConfirm();
 
 const props = defineProps({
     mode: String,
@@ -89,8 +92,14 @@ const toggleRuleStatus = (rule) => {
     );
 };
 
-const deleteRule = (rule) => {
-    if (!confirm(`Delete IP rule "${rule.ip_address}" (${rule.label})?`)) return;
+const deleteRule = async (rule) => {
+    const ok = await confirm({
+        title: 'Delete IP rule?',
+        message: `Delete IP rule "${rule.ip_address}" (${rule.label})? This may affect access for that device.`,
+        confirmText: 'Delete rule',
+        variant: 'danger',
+    });
+    if (!ok) return;
     router.delete(`/admin/ip-control/${rule.id}`, { preserveScroll: true });
 };
 
@@ -126,8 +135,14 @@ const prefillFromLog = (log, targetStatus) => {
     addCardRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 };
 
-const clearLogs = () => {
-    if (!confirm('Clear all denied IP access log entries?')) return;
+const clearLogs = async () => {
+    const ok = await confirm({
+        title: 'Clear access logs?',
+        message: 'Clear all denied IP access log entries? This cannot be undone.',
+        confirmText: 'Clear logs',
+        variant: 'danger',
+    });
+    if (!ok) return;
     router.delete('/admin/ip-control/logs', { preserveScroll: true });
 };
 </script>
