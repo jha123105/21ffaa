@@ -16,6 +16,7 @@ const props = defineProps({
     profile: Object,
     hubSettings: Object,
     storageSettings: Object,
+    uploadSettings: Object,
     systemInfo: Object,
 });
 
@@ -44,6 +45,11 @@ const storageForm = useForm({
     move_existing: false,
 });
 
+const uploadSettingsForm = useForm({
+    max_upload_size_mb: props.uploadSettings?.max_upload_size_mb ?? 100,
+    chat_max_upload_size_mb: props.uploadSettings?.chat_max_upload_size_mb ?? 50,
+});
+
 const resettingStorage = ref(false);
 const movingStorageFiles = ref(false);
 
@@ -55,6 +61,45 @@ watch(
         }
     }
 );
+
+watch(
+    () => props.uploadSettings?.max_upload_size_mb,
+    (val) => {
+        if (typeof val === 'number') {
+            uploadSettingsForm.max_upload_size_mb = val;
+        }
+    }
+);
+
+watch(
+    () => props.uploadSettings?.chat_max_upload_size_mb,
+    (val) => {
+        if (typeof val === 'number') {
+            uploadSettingsForm.chat_max_upload_size_mb = val;
+        }
+    }
+);
+
+const uploadPresets = [
+    { label: '10 MB', mb: 10 },
+    { label: '50 MB', mb: 50 },
+    { label: '100 MB', mb: 100 },
+    { label: '250 MB', mb: 250 },
+    { label: '500 MB', mb: 500 },
+    { label: '1 GB', mb: 1024 },
+    { label: '5 GB', mb: 5120 },
+    { label: '10 GB', mb: 10240 },
+];
+
+const chatUploadPresets = [
+    { label: '10 MB', mb: 10 },
+    { label: '25 MB', mb: 25 },
+    { label: '50 MB', mb: 50 },
+    { label: '100 MB', mb: 100 },
+    { label: '250 MB', mb: 250 },
+    { label: '500 MB', mb: 500 },
+    { label: '1 GB', mb: 1024 },
+];
 
 const storageTargetPreview = computed(() => {
     const trimmed = String(storageForm.storage_root ?? '').trim().replace(/\/+$/, '');
@@ -75,6 +120,10 @@ const savePassword = () => {
 
 const saveHub = () => {
     hubForm.put('/settings/hub', { preserveScroll: true });
+};
+
+const saveUploadSettings = () => {
+    uploadSettingsForm.put('/settings/uploads', { preserveScroll: true });
 };
 
 const saveStorage = async () => {
@@ -633,6 +682,149 @@ const tabs = [
                         </div>
                     </section>
 
+                    <!-- Max Upload Size Card -->
+                    <section v-if="uploadSettings" class="overflow-hidden rounded-md border border-line bg-surface">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-inset px-4 py-2.5">
+                            <h2 class="text-base font-semibold text-ink">File uploads</h2>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <span
+                                    class="rounded-full border px-2 py-0.5 text-xs font-semibold leading-none"
+                                    :class="
+                                        uploadSettings.is_capped_by_php
+                                            ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300'
+                                            : 'border-accent-line bg-accent-soft text-accent-ink'
+                                    "
+                                >
+                                    Drive: {{ uploadSettings.effective_label }}
+                                </span>
+                                <span
+                                    class="rounded-full border px-2 py-0.5 text-xs font-semibold leading-none"
+                                    :class="
+                                        uploadSettings.chat_is_capped_by_php
+                                            ? 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300'
+                                            : 'border-accent-line bg-accent-soft text-accent-ink'
+                                    "
+                                >
+                                    Chat: {{ uploadSettings.chat_effective_label }}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="space-y-4 p-4">
+                            <div class="grid max-w-2xl grid-cols-2 gap-3 rounded-md border border-line bg-canvas-inset/60 p-3 text-xs sm:grid-cols-3">
+                                <div>
+                                    <p class="font-semibold uppercase tracking-wide text-ink-subtle">PHP upload_max</p>
+                                    <p class="mt-1 font-mono text-ink">{{ uploadSettings.php_upload_max }}</p>
+                                </div>
+                                <div>
+                                    <p class="font-semibold uppercase tracking-wide text-ink-subtle">PHP post_max</p>
+                                    <p class="mt-1 font-mono text-ink">{{ uploadSettings.php_post_max }}</p>
+                                </div>
+                                <div>
+                                    <p class="font-semibold uppercase tracking-wide text-ink-subtle">PHP memory</p>
+                                    <p class="mt-1 font-mono text-ink">{{ uploadSettings.php_memory_limit }}</p>
+                                </div>
+                                <div class="col-span-2 sm:col-span-3">
+                                    <p class="font-semibold uppercase tracking-wide text-ink-subtle">Active php.ini</p>
+                                    <p class="mt-0.5 break-all font-mono text-ink-muted">{{ uploadSettings.php_ini_path }}</p>
+                                </div>
+                            </div>
+
+                            <div
+                                v-if="uploadSettings.is_capped_by_php || uploadSettings.chat_is_capped_by_php"
+                                class="max-w-2xl rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300"
+                            >
+                                <span v-if="uploadSettings.is_capped_by_php">
+                                    Drive limit ({{ uploadSettings.max_upload_size_mb }} MB) is capped at <strong>{{ uploadSettings.effective_label }}</strong>.
+                                </span>
+                                <span v-if="uploadSettings.chat_is_capped_by_php">
+                                    Chat limit ({{ uploadSettings.chat_max_upload_size_mb }} MB) is capped at <strong>{{ uploadSettings.chat_effective_label }}</strong>.
+                                </span>
+                                Raise <code class="font-mono">upload_max_filesize</code> and <code class="font-mono">post_max_size</code> in <code class="font-mono">php.ini</code> (and Nginx <code class="font-mono">client_max_body_size</code> on Mint) to unlock higher limits.
+                            </div>
+
+                            <form @submit.prevent="saveUploadSettings" class="max-w-xl space-y-3.5">
+                                <div>
+                                    <label class="block text-sm font-semibold text-ink">Max Drive upload size (MB per file)</label>
+                                    <input
+                                        v-model.number="uploadSettingsForm.max_upload_size_mb"
+                                        type="number"
+                                        required
+                                        :min="uploadSettings.min_mb"
+                                        :max="uploadSettings.max_mb"
+                                        class="mt-1 block w-full max-w-[200px] rounded-md border border-line bg-canvas px-3 py-1.5 font-mono text-base text-ink outline-none focus:border-link focus:ring-2 focus:ring-link/25 sm:text-sm"
+                                    />
+                                    <p v-if="uploadSettingsForm.errors.max_upload_size_mb" class="mt-1 text-xs text-danger">
+                                        {{ uploadSettingsForm.errors.max_upload_size_mb }}
+                                    </p>
+                                    <div class="mt-2 flex flex-wrap gap-1.5">
+                                        <button
+                                            v-for="preset in uploadPresets"
+                                            :key="preset.mb"
+                                            type="button"
+                                            @click="uploadSettingsForm.max_upload_size_mb = preset.mb"
+                                            class="rounded-full border px-2.5 py-0.5 text-xs font-medium transition"
+                                            :class="
+                                                Number(uploadSettingsForm.max_upload_size_mb) === preset.mb
+                                                    ? 'border-accent-line bg-accent-soft text-accent-ink'
+                                                    : 'border-line bg-canvas text-ink-muted hover:bg-surface-muted hover:text-ink'
+                                            "
+                                        >
+                                            {{ preset.label }}
+                                        </button>
+                                    </div>
+                                    <p class="mt-1.5 text-xs text-ink-subtle">
+                                        Accepts {{ uploadSettings.min_mb }} MB to {{ uploadSettings.max_mb }} MB (50 GB). Enforced on Drive uploads and the drag-and-drop queue.
+                                    </p>
+                                </div>
+
+                                <div class="border-t border-line pt-3.5">
+                                    <label class="block text-sm font-semibold text-ink">Max Chat upload size (MB per file)</label>
+                                    <input
+                                        v-model.number="uploadSettingsForm.chat_max_upload_size_mb"
+                                        type="number"
+                                        required
+                                        :min="uploadSettings.min_mb"
+                                        :max="uploadSettings.max_mb"
+                                        class="mt-1 block w-full max-w-[200px] rounded-md border border-line bg-canvas px-3 py-1.5 font-mono text-base text-ink outline-none focus:border-link focus:ring-2 focus:ring-link/25 sm:text-sm"
+                                    />
+                                    <p v-if="uploadSettingsForm.errors.chat_max_upload_size_mb" class="mt-1 text-xs text-danger">
+                                        {{ uploadSettingsForm.errors.chat_max_upload_size_mb }}
+                                    </p>
+                                    <div class="mt-2 flex flex-wrap gap-1.5">
+                                        <button
+                                            v-for="preset in chatUploadPresets"
+                                            :key="preset.mb"
+                                            type="button"
+                                            @click="uploadSettingsForm.chat_max_upload_size_mb = preset.mb"
+                                            class="rounded-full border px-2.5 py-0.5 text-xs font-medium transition"
+                                            :class="
+                                                Number(uploadSettingsForm.chat_max_upload_size_mb) === preset.mb
+                                                    ? 'border-accent-line bg-accent-soft text-accent-ink'
+                                                    : 'border-line bg-canvas text-ink-muted hover:bg-surface-muted hover:text-ink'
+                                            "
+                                        >
+                                            {{ preset.label }}
+                                        </button>
+                                    </div>
+                                    <p class="mt-1.5 text-xs text-ink-subtle">
+                                        Separate ceiling for Chat attachments (up to 5 files per message; combined payload is still bounded by PHP <code class="font-mono">post_max_size</code>).
+                                    </p>
+                                </div>
+
+                                <div class="border-t border-line pt-3">
+                                    <button
+                                        type="submit"
+                                        :disabled="uploadSettingsForm.processing"
+                                        class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60"
+                                    >
+                                        {{ uploadSettingsForm.processing ? 'Saving…' : 'Save upload limits' }}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+                    </section>
+
                     <section class="overflow-hidden rounded-md border border-line bg-surface">
                         <div class="border-b border-line bg-canvas-inset px-4 py-2.5">
                             <h2 class="text-base font-semibold text-ink">System diagnostics</h2>
@@ -660,6 +852,23 @@ const tabs = [
                                 <dt class="text-ink-muted">Detected IP</dt>
                                 <dd class="truncate font-mono text-ink">{{ systemInfo.client_ip }}</dd>
                             </div>
+                            <div v-if="systemInfo.thumbnail_engines" class="px-4 py-2.5">
+                                <dt class="text-ink-muted">Thumbnail engines</dt>
+                                <dd class="mt-1.5 flex flex-wrap gap-1.5">
+                                    <span
+                                        v-for="(enabled, name) in systemInfo.thumbnail_engines"
+                                        :key="name"
+                                        class="rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium uppercase"
+                                        :class="
+                                            enabled
+                                                ? 'border-accent-line bg-accent-soft text-accent-ink'
+                                                : 'border-line bg-canvas-inset text-ink-subtle line-through opacity-70'
+                                        "
+                                    >
+                                        {{ name }}
+                                    </span>
+                                </dd>
+                            </div>
                         </dl>
 
                         <!-- Desktop Wrapped Table -->
@@ -671,6 +880,25 @@ const tabs = [
                                     <tr><th class="bg-canvas-inset/50 px-4 py-2.5 font-medium text-ink-muted">Broadcast Driver</th><td class="px-4 py-2.5 font-mono text-ink">{{ systemInfo.broadcast_driver }}</td></tr>
                                     <tr><th class="bg-canvas-inset/50 px-4 py-2.5 font-medium text-ink-muted">Session Driver</th><td class="px-4 py-2.5 font-mono text-ink">{{ systemInfo.session_driver }}</td></tr>
                                     <tr><th class="bg-canvas-inset/50 px-4 py-2.5 font-medium text-ink-muted">Detected IP</th><td class="px-4 py-2.5 font-mono text-ink">{{ systemInfo.client_ip }}</td></tr>
+                                    <tr v-if="systemInfo.thumbnail_engines">
+                                        <th class="bg-canvas-inset/50 px-4 py-2.5 font-medium text-ink-muted">Thumbnail engines</th>
+                                        <td class="px-4 py-2.5">
+                                            <div class="flex flex-wrap gap-1.5">
+                                                <span
+                                                    v-for="(enabled, name) in systemInfo.thumbnail_engines"
+                                                    :key="name"
+                                                    class="rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium uppercase"
+                                                    :class="
+                                                        enabled
+                                                            ? 'border-accent-line bg-accent-soft text-accent-ink'
+                                                            : 'border-line bg-canvas-inset text-ink-subtle line-through opacity-70'
+                                                    "
+                                                >
+                                                    {{ name }}
+                                                </span>
+                                            </div>
+                                        </td>
+                                    </tr>
                                 </tbody>
                             </table>
                         </div>

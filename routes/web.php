@@ -49,6 +49,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/storage/move', [SettingsController::class, 'moveStorageFiles'])
             ->middleware('role:super-admin')
             ->name('storage.move');
+        Route::put('/uploads', [SettingsController::class, 'updateUploadSettings'])
+            ->middleware('role:super-admin')
+            ->name('uploads.update');
     });
 
     Route::get('/dashboard', function (Request $request, \App\Services\DriveAccessService $access) {
@@ -121,6 +124,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/files', [DriveController::class, 'storeFiles'])->name('files.store');
         Route::get('/files/{driveFile}/download', [DriveController::class, 'download'])->name('files.download');
         Route::get('/files/{driveFile}/preview', [DriveController::class, 'preview'])->name('files.preview');
+        Route::get('/files/{driveFile}/thumbnail', [DriveController::class, 'thumbnail'])->name('files.thumbnail');
         Route::patch('/files/{driveFile}', [DriveController::class, 'updateFile'])->name('files.update');
         Route::delete('/files/{driveFile}', [DriveController::class, 'destroyFile'])->name('files.destroy');
     });
@@ -163,6 +167,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/conversations/{conversation}/read', [ChatController::class, 'markRead'])->name('conversations.read');
         Route::get('/attachments/{attachment}/download', [ChatController::class, 'downloadAttachment'])->name('attachments.download');
         Route::get('/attachments/{attachment}/preview', [ChatController::class, 'previewAttachment'])->name('attachments.preview');
+        Route::get('/attachments/{attachment}/thumbnail', [ChatController::class, 'thumbnailAttachment'])->name('attachments.thumbnail');
+        Route::get('/attachments/{attachment}/preview-meta', [ChatController::class, 'previewMetaAttachment'])->name('attachments.preview-meta');
+        Route::get('/attachments/{attachment}/page/{page}', [ChatController::class, 'previewPageAttachment'])
+            ->whereNumber('page')
+            ->name('attachments.page');
     });
 
     Route::middleware('role:super-admin|admin')

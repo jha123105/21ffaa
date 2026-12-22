@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import ActionMenu from '@/Components/ActionMenu.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
@@ -20,6 +20,8 @@ const props = defineProps({
     canModerate: Boolean,
     maxUploadBytes: { type: Number, default: 2 * 1024 * 1024 },
     maxUploadLabel: { type: String, default: '2 MB' },
+    maxRequestBytes: { type: Number, default: 0 },
+    maxRequestLabel: { type: String, default: '' },
     maxAttachmentsPerMessage: { type: Number, default: 5 },
     reverbConfigured: Boolean,
     currentUser: Object,
@@ -62,11 +64,21 @@ const draft = ref('');
 const draftsByKey = ref({});
 const pendingByKey = ref({});
 const uploadProgress = ref(null);
+const uploadPhase = ref('idle'); // 'idle' | 'uploading' | 'processing'
 const isDraggingFile = ref(false);
 const sending = ref(false);
 const replyingTo = ref(null);
 
 const previewAttachment = ref(null);
+const previewMeta = ref(null);
+const previewLoading = ref(false);
+const previewError = ref('');
+const previewZoom = ref(100);
+const previewWrapText = ref(true);
+const failedThumbIds = ref({});
+
+let activeUploadXhr = null;
+let previewAbortController = null;
 
 const editingMessageId = ref(null);
 const editBody = ref('');
@@ -307,11 +319,108 @@ const attachmentBadgeClass = (att) => {
     const kind = att.preview_kind;
     if (kind === 'image') return 'border-accent-line bg-accent-soft text-accent-ink';
     if (kind === 'pdf') return 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/50 dark:text-rose-300';
+    if (kind === 'office') return 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-800/60 dark:bg-blue-950/50 dark:text-blue-300';
     if (kind === 'video') return 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-300';
     if (kind === 'audio') return 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300';
     if (kind === 'text') return 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/50 dark:text-sky-300';
     return 'border-line bg-canvas-inset text-ink-muted';
 };
+
+const markThumbFailed = (id) => {
+    if (!id || failedThumbIds.value[id]) return;
+    failedThumbIds.value = { ...failedThumbIds.value, [id]: true };
+};
+
+const imageThumbSrc = (att) => {
+    if (att.thumbnail_url && !failedThumbIds.value[att.id]) return att.thumbnail_url;
+    return att.preview_url;
+};
+
+const canShowDocThumb = (att) =>
+    ['pdf', 'office', 'text'].includes(att.preview_kind) &&
+    Boolean(att.thumbnail_url) &&
+    !failedThumbIds.value[att.id];
+
+const canOpenModalPreview = (att) =>
+    ['pdf', 'office', 'text'].includes(att.preview_kind) && Boolean(att.preview_url);
+
+const pendingTotalBytes = computed(() =>
+    pendingFiles.value.reduce((sum, item) => sum + (Number(item.size) || 0), 0)
+);
+
+const pendingExceedsRequestLimit = computed(() =>
+    props.maxRequestBytes > 0 && pendingTotalBytes.value > props.maxRequestBytes
+);
+
+const adjustPreviewZoom = (delta) => {
+    previewZoom.value = Math.max(60, Math.min(200, previewZoom.value + delta));
+};
+
+const resetPreviewZoom = () => {
+    previewZoom.value = 100;
+};
+
+const cancelActiveUpload = () => {
+    if (activeUploadXhr) {
+        activeUploadXhr.__cancelledByUser = true;
+        activeUploadXhr.abort();
+    }
+};
+
+watch(previewAttachment, async (att) => {
+    if (previewAbortController) {
+        previewAbortController.abort();
+        previewAbortController = null;
+    }
+
+    previewMeta.value = null;
+    previewError.value = '';
+    previewZoom.value = 100;
+
+    if (!att) {
+        previewLoading.value = false;
+        return;
+    }
+
+    if (!['pdf', 'office', 'text'].includes(att.preview_kind)) {
+        previewLoading.value = false;
+        return;
+    }
+
+    previewLoading.value = true;
+    const controller = new AbortController();
+    previewAbortController = controller;
+
+    const metaUrl = att.preview_meta_url || `/chat/attachments/${att.id}/preview-meta`;
+
+    try {
+        const res = await fetch(metaUrl, {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (controller.signal.aborted) return;
+
+        if (!res.ok) {
+            throw new Error(data.message || `Preview unavailable (HTTP ${res.status}).`);
+        }
+
+        previewMeta.value = data;
+    } catch (error) {
+        if (error?.name === 'AbortError') return;
+        if (att.preview_kind === 'pdf' && att.preview_url) {
+            previewMeta.value = { mode: 'iframe', raw_pdf_url: att.preview_url };
+        } else {
+            previewError.value = error?.message || 'Could not load document preview.';
+        }
+    } finally {
+        if (previewAbortController === controller) {
+            previewAbortController = null;
+            previewLoading.value = false;
+        }
+    }
+});
 
 const imageAttachments = (msg) =>
     (msg.attachments ?? []).filter((a) => a.preview_kind === 'image' && a.preview_url);
@@ -520,33 +629,57 @@ const addPendingFiles = (fileList) => {
     const incoming = Array.from(fileList ?? []);
     if (!incoming.length) return;
 
-    actionError.value = '';
+    const issues = [];
     const key = activeKey.value;
     const existing = [...(pendingByKey.value[key] ?? [])];
+    let runningBytes = existing.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
 
     for (const file of incoming) {
+        const displayName = file.name || `upload-${pendingIdCounter + 1}`;
         if (existing.length >= props.maxAttachmentsPerMessage) {
-            actionError.value = `Maximum ${props.maxAttachmentsPerMessage} files per message.`;
+            issues.push(`Maximum ${props.maxAttachmentsPerMessage} files per message.`);
             break;
         }
+        if (file.size === 0) {
+            issues.push(`"${displayName}" is empty (0 B) and was skipped.`);
+            continue;
+        }
         if (props.maxUploadBytes > 0 && file.size > props.maxUploadBytes) {
-            actionError.value = `"${file.name}" (${formatBytes(file.size)}) exceeds the ${props.maxUploadLabel} server upload limit.`;
+            issues.push(`"${displayName}" (${formatBytes(file.size)}) exceeds the ${props.maxUploadLabel} per-file limit.`);
+            continue;
+        }
+        const isDuplicate = existing.some(
+            (item) =>
+                item.name === displayName &&
+                item.size === file.size &&
+                item.file?.lastModified === file.lastModified
+        );
+        if (isDuplicate) {
+            issues.push(`"${displayName}" is already attached.`);
             continue;
         }
         const isImage =
             file.type.startsWith('image/') &&
             file.type !== 'image/svg+xml' &&
-            !/\.(svgz?|html?|xml)$/i.test(file.name);
+            !/\.(svgz?|html?|xml)$/i.test(displayName);
         existing.push({
             id: `pending-${++pendingIdCounter}`,
             file,
-            name: file.name || `upload-${pendingIdCounter}`,
+            name: displayName,
             size: file.size,
             isImage,
             previewUrl: isImage ? URL.createObjectURL(file) : null,
         });
+        runningBytes += file.size;
     }
 
+    if (props.maxRequestBytes > 0 && runningBytes > props.maxRequestBytes) {
+        issues.push(
+            `Combined attachments (${formatBytes(runningBytes)}) exceed PHP's ${props.maxRequestLabel || formatBytes(props.maxRequestBytes)} request limit — remove a file or send separately.`
+        );
+    }
+
+    actionError.value = issues.join(' ');
     pendingByKey.value = { ...pendingByKey.value, [key]: existing };
 };
 
@@ -827,6 +960,9 @@ const emitTypingWhisper = () => {
 const postFormDataWithProgress = (url, formData) =>
     new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
+        xhr.__cancelledByUser = false;
+        activeUploadXhr = xhr;
+
         xhr.open('POST', url, true);
         xhr.withCredentials = true;
 
@@ -834,12 +970,15 @@ const postFormDataWithProgress = (url, formData) =>
         Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
 
         xhr.upload.onprogress = (event) => {
-            if (event.lengthComputable) {
-                uploadProgress.value = Math.min(100, Math.round((event.loaded / event.total) * 100));
+            if (event.lengthComputable && event.total > 0) {
+                const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+                uploadProgress.value = pct;
+                uploadPhase.value = pct >= 100 ? 'processing' : 'uploading';
             }
         };
 
         xhr.onload = () => {
+            if (activeUploadXhr === xhr) activeUploadXhr = null;
             let data = {};
             try {
                 data = JSON.parse(xhr.responseText || '{}');
@@ -849,14 +988,28 @@ const postFormDataWithProgress = (url, formData) =>
             if (xhr.status >= 200 && xhr.status < 300) {
                 resolve(data);
             } else {
+                const limitNote = props.maxRequestLabel
+                    ? `${props.maxUploadLabel} per file / ${props.maxRequestLabel} total`
+                    : props.maxUploadLabel;
                 const msg = xhr.status === 413
-                    ? `Upload too large for server limit (${props.maxUploadLabel}).`
+                    ? `Upload too large for server limit (${limitNote}).`
                     : extractErrorMessage(data, xhr.status);
                 reject(new Error(msg));
             }
         };
 
-        xhr.onerror = () => reject(new Error('Network error while uploading attachment(s).'));
+        xhr.onabort = () => {
+            if (activeUploadXhr === xhr) activeUploadXhr = null;
+            const err = new Error('Upload cancelled.');
+            err.cancelled = Boolean(xhr.__cancelledByUser);
+            reject(err);
+        };
+
+        xhr.onerror = () => {
+            if (activeUploadXhr === xhr) activeUploadXhr = null;
+            reject(new Error('Network error while uploading attachment(s).'));
+        };
+
         xhr.send(formData);
     });
 
@@ -866,6 +1019,12 @@ const sendMessage = async () => {
     const filesToSend = [...(pendingByKey.value[keySnapshot] ?? [])];
 
     if ((!body && !filesToSend.length) || sending.value) return;
+
+    const totalFileBytes = filesToSend.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+    if (filesToSend.length && props.maxRequestBytes > 0 && totalFileBytes > props.maxRequestBytes) {
+        actionError.value = `Combined attachments (${formatBytes(totalFileBytes)}) exceed the server's ${props.maxRequestLabel || formatBytes(props.maxRequestBytes)} request limit. Remove a file or send them separately.`;
+        return;
+    }
 
     sending.value = true;
     actionError.value = '';
@@ -879,6 +1038,7 @@ const sendMessage = async () => {
 
         if (filesToSend.length) {
             uploadProgress.value = 0;
+            uploadPhase.value = 'uploading';
             const formData = new FormData();
             formData.append('body', body);
             if (conversationId !== null) formData.append('conversation_id', String(conversationId));
@@ -916,9 +1076,13 @@ const sendMessage = async () => {
         }
         await scrollToBottom();
     } catch (error) {
-        actionError.value = error.message || 'Could not send message.';
+        if (!error?.cancelled) {
+            actionError.value = error.message || 'Could not send message.';
+        }
     } finally {
+        activeUploadXhr = null;
         uploadProgress.value = null;
+        uploadPhase.value = 'idle';
         sending.value = false;
         composerEl.value?.focus();
     }
@@ -1408,8 +1572,8 @@ onBeforeUnmount(() => {
         </template>
 
         <div
-            class="grid h-full min-h-0 grid-cols-1 md:grid-cols-[300px_1fr]"
-            :class="showInfoPanel ? 'xl:grid-cols-[300px_1fr_260px]' : ''"
+            class="grid h-full min-h-0 grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)]"
+            :class="showInfoPanel ? 'xl:grid-cols-[300px_minmax(0,1fr)_260px]' : ''"
         >
             <!-- Left Inbox Sidebar -->
             <aside
@@ -1619,7 +1783,7 @@ onBeforeUnmount(() => {
 
             <!-- Active Thread Pane (with Drag & Drop) -->
             <section
-                class="relative min-h-0 flex-col bg-canvas"
+                class="relative min-h-0 min-w-0 flex-col overflow-hidden bg-canvas"
                 :class="mobilePane === 'thread' ? 'flex' : 'hidden md:flex'"
                 @dragover.prevent="onThreadDragOver"
                 @dragleave="onThreadDragLeave"
@@ -1728,7 +1892,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <!-- Messages Stream -->
-                <div ref="scrollEl" class="flex-1 overflow-y-auto px-3 py-3 sm:px-5">
+                <div ref="scrollEl" class="min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-3 sm:px-5">
                     <div v-if="loadingThread" class="flex h-full items-center justify-center text-sm text-ink-subtle">
                         Loading messages…
                     </div>
@@ -1763,7 +1927,7 @@ onBeforeUnmount(() => {
 
                             <div
                                 v-else
-                                class="group flex items-start gap-2"
+                                class="group flex min-w-0 items-start gap-2"
                                 :class="[row.isMine ? 'justify-end' : 'justify-start', row.grouped ? 'mt-0.5' : 'mt-3']"
                             >
                                 <div v-if="!row.isMine" class="w-7 shrink-0">
@@ -1776,7 +1940,7 @@ onBeforeUnmount(() => {
                                     />
                                 </div>
 
-                                <div class="flex max-w-[85%] flex-col sm:max-w-[70%]" :class="row.isMine ? 'items-end' : 'items-start'">
+                                <div class="flex min-w-0 max-w-[90%] flex-col sm:max-w-[70%]" :class="row.isMine ? 'items-end' : 'items-start'">
                                     <div v-if="!row.grouped" class="mb-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-subtle">
                                         <span
                                             v-if="!row.isMine && (isGlobalActive || activeConversation?.type === 'group')"
@@ -1788,9 +1952,9 @@ onBeforeUnmount(() => {
                                         <span>{{ formatTime(row.message.created_at_iso) }}</span>
                                     </div>
 
-                                    <div class="flex items-start gap-1" :class="row.isMine ? 'flex-row-reverse' : 'flex-row'">
+                                    <div class="flex min-w-0 max-w-full items-start gap-1" :class="row.isMine ? 'flex-row-reverse' : 'flex-row'">
                                         <div
-                                            class="rounded-2xl border px-3 py-2 text-base leading-normal"
+                                            class="min-w-0 max-w-full overflow-hidden rounded-2xl border px-3 py-2 text-base leading-normal"
                                             :class="
                                                 row.isMine
                                                     ? 'border-accent-line bg-accent-soft text-ink'
@@ -1819,9 +1983,11 @@ onBeforeUnmount(() => {
                                                     class="block overflow-hidden rounded-lg border border-line bg-canvas text-left transition hover:opacity-95"
                                                 >
                                                     <img
-                                                        :src="img.preview_url"
+                                                        :src="imageThumbSrc(img)"
                                                         :alt="img.original_name"
                                                         loading="lazy"
+                                                        decoding="async"
+                                                        @error="markThumbFailed(img.id)"
                                                         class="max-h-64 w-full object-cover"
                                                     />
                                                 </button>
@@ -1830,31 +1996,50 @@ onBeforeUnmount(() => {
                                             <!-- Non-image Attachments -->
                                             <div
                                                 v-if="nonImageAttachments(row.message).length"
-                                                class="space-y-1.5"
+                                                class="w-full min-w-0 max-w-full space-y-1.5"
                                                 :class="row.message.body ? 'mb-2' : ''"
                                             >
                                                 <div
                                                     v-for="att in nonImageAttachments(row.message)"
                                                     :key="att.id"
-                                                    class="overflow-hidden rounded-lg border border-line bg-canvas"
+                                                    class="w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-line bg-canvas sm:max-w-sm"
                                                 >
                                                     <video
                                                         v-if="att.preview_kind === 'video' && att.preview_url"
                                                         :src="att.preview_url"
+                                                        :poster="att.thumbnail_url || undefined"
                                                         controls
                                                         preload="metadata"
-                                                        class="max-h-60 w-full bg-black"
+                                                        class="block max-h-80 w-full max-w-full bg-black object-contain"
                                                     />
                                                     <audio
                                                         v-else-if="att.preview_kind === 'audio' && att.preview_url"
                                                         :src="att.preview_url"
                                                         controls
                                                         preload="metadata"
-                                                        class="w-60 max-w-full p-2"
+                                                        class="block w-full min-w-0 max-w-full p-2 sm:w-64"
                                                     />
+                                                    <button
+                                                        v-else-if="canShowDocThumb(att)"
+                                                        type="button"
+                                                        @click="previewAttachment = att"
+                                                        class="group relative block w-full overflow-hidden border-b border-line bg-white text-left"
+                                                    >
+                                                        <img
+                                                            :src="att.thumbnail_url"
+                                                            :alt="att.original_name"
+                                                            loading="lazy"
+                                                            decoding="async"
+                                                            @error="markThumbFailed(att.id)"
+                                                            class="mx-auto max-h-52 w-full object-contain object-top transition group-hover:opacity-95"
+                                                        />
+                                                        <span class="absolute right-2 bottom-2 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                                                            Preview
+                                                        </span>
+                                                    </button>
 
-                                                    <div class="flex items-center justify-between gap-2.5 px-2.5 py-2">
-                                                        <div class="flex min-w-0 items-center gap-2">
+                                                    <div class="flex flex-wrap items-center justify-between gap-x-2.5 gap-y-1.5 px-2.5 py-2 sm:flex-nowrap">
+                                                        <div class="flex min-w-0 flex-1 items-center gap-2">
                                                             <span
                                                                 class="shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-semibold uppercase"
                                                                 :class="attachmentBadgeClass(att)"
@@ -1870,7 +2055,7 @@ onBeforeUnmount(() => {
                                                         </div>
                                                         <div class="flex shrink-0 items-center gap-1.5">
                                                             <button
-                                                                v-if="att.preview_kind === 'pdf' || att.preview_kind === 'text'"
+                                                                v-if="canOpenModalPreview(att)"
                                                                 type="button"
                                                                 @click="previewAttachment = att"
                                                                 class="rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-medium text-ink hover:bg-btn-hover"
@@ -1952,46 +2137,78 @@ onBeforeUnmount(() => {
                     </div>
 
                     <!-- Staged Attachments Strip -->
-                    <div v-if="pendingFiles.length" class="mb-2 flex flex-wrap gap-2">
-                        <div
-                            v-for="item in pendingFiles"
-                            :key="item.id"
-                            class="flex max-w-[220px] items-center gap-2 rounded-md border border-line bg-surface p-1.5 pr-2"
-                        >
-                            <img
-                                v-if="item.isImage && item.previewUrl"
-                                :src="item.previewUrl"
-                                :alt="item.name"
-                                class="h-9 w-9 shrink-0 rounded object-cover"
-                            />
-                            <span
-                                v-else
-                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-line bg-canvas-inset font-mono text-xs font-semibold uppercase text-ink-muted"
-                            >
-                                {{ (item.name.split('.').pop() || 'FILE').slice(0, 4) }}
+                    <div v-if="pendingFiles.length" class="mb-2 space-y-1.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span :class="pendingExceedsRequestLimit ? 'font-semibold text-danger' : 'text-ink-subtle'">
+                                {{ pendingFiles.length }} / {{ maxAttachmentsPerMessage }} files &middot; {{ formatBytes(pendingTotalBytes) }} total
+                                <span v-if="maxUploadLabel"> (max {{ maxUploadLabel }} each<template v-if="maxRequestLabel">, {{ maxRequestLabel }} request</template>)</span>
                             </span>
-                            <div class="min-w-0 flex-1">
-                                <p class="truncate text-xs font-medium text-ink">{{ item.name }}</p>
-                                <p class="text-xs text-ink-subtle">{{ formatBytes(item.size) }}</p>
-                            </div>
                             <button
+                                v-if="!sending && pendingFiles.length > 1"
                                 type="button"
-                                :disabled="sending"
-                                @click="removePendingFile(item.id)"
-                                class="shrink-0 text-xs font-bold text-danger hover:opacity-80 disabled:opacity-40"
-                                aria-label="Remove attachment"
+                                @click="clearPendingFilesForKey(activeKey)"
+                                class="font-medium text-ink-subtle hover:text-danger"
                             >
-                                &#10005;
+                                Clear all
                             </button>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            <div
+                                v-for="item in pendingFiles"
+                                :key="item.id"
+                                class="flex max-w-[230px] items-center gap-2 rounded-md border border-line bg-surface p-1.5 pr-2"
+                            >
+                                <img
+                                    v-if="item.isImage && item.previewUrl"
+                                    :src="item.previewUrl"
+                                    :alt="item.name"
+                                    class="h-9 w-9 shrink-0 rounded object-cover"
+                                />
+                                <span
+                                    v-else
+                                    class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-line bg-canvas-inset font-mono text-xs font-semibold uppercase text-ink-muted"
+                                >
+                                    {{ (item.name.split('.').pop() || 'FILE').slice(0, 4) }}
+                                </span>
+                                <div class="min-w-0 flex-1">
+                                    <p class="truncate text-xs font-medium text-ink">{{ item.name }}</p>
+                                    <p class="text-xs text-ink-subtle">{{ formatBytes(item.size) }}</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    :disabled="sending"
+                                    @click="removePendingFile(item.id)"
+                                    class="shrink-0 text-xs font-bold text-danger hover:opacity-80 disabled:opacity-40"
+                                    aria-label="Remove attachment"
+                                >
+                                    &#10005;
+                                </button>
+                            </div>
                         </div>
                     </div>
 
                     <!-- Upload Progress Bar -->
                     <div v-if="uploadProgress !== null" class="mb-2 space-y-1">
                         <div class="h-1.5 w-full overflow-hidden rounded-full bg-line">
-                            <div class="h-full bg-accent transition-all" :style="{ width: `${uploadProgress}%` }" />
+                            <div
+                                class="h-full bg-accent transition-all"
+                                :class="uploadPhase === 'processing' ? 'animate-pulse' : ''"
+                                :style="{ width: `${uploadProgress}%` }"
+                            />
                         </div>
-                        <p class="text-right text-xs font-medium text-ink-muted">Uploading {{ uploadProgress }}%</p>
+                        <div class="flex items-center justify-between gap-2 text-xs font-medium text-ink-muted">
+                            <span>
+                                {{ uploadPhase === 'processing' ? 'Saving on server…' : `Uploading ${uploadProgress}%` }}
+                            </span>
+                            <button
+                                v-if="uploadPhase !== 'processing'"
+                                type="button"
+                                @click="cancelActiveUpload"
+                                class="font-semibold text-danger hover:underline"
+                            >
+                                Cancel
+                            </button>
+                        </div>
                     </div>
 
                     <input
@@ -2288,45 +2505,220 @@ onBeforeUnmount(() => {
         <!-- Attachment Lightbox Preview Modal -->
         <div
             v-if="previewAttachment"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-2 backdrop-blur-xs sm:p-4"
             @click.self="previewAttachment = null"
         >
-            <div class="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-md border border-line bg-surface shadow-2xl">
-                <div class="flex items-center justify-between gap-3 border-b border-line bg-canvas-inset px-4 py-2.5">
-                    <div class="min-w-0">
+            <div class="flex max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-2xl">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-inset px-3 py-2.5 sm:px-4">
+                    <div class="min-w-0 flex-1">
                         <p class="truncate text-sm font-semibold text-ink">{{ previewAttachment.original_name }}</p>
-                        <p class="truncate text-xs text-ink-subtle">{{ previewAttachment.size_human }} &middot; {{ previewAttachment.mime_type }}</p>
+                        <p class="truncate text-xs text-ink-subtle">
+                            {{ previewAttachment.size_human }} &middot; {{ previewAttachment.mime_type }}
+                            <template v-if="previewMeta?.total_pages">
+                                &middot; {{ previewMeta.total_pages }} {{ previewMeta.total_pages === 1 ? 'page' : 'pages' }}
+                            </template>
+                        </p>
                     </div>
-                    <div class="flex shrink-0 items-center gap-2">
+                    <div class="flex shrink-0 items-center gap-1.5 sm:gap-2">
+                        <a
+                            v-if="previewMeta?.raw_pdf_url"
+                            :href="previewMeta.raw_pdf_url"
+                            target="_blank"
+                            rel="noopener"
+                            class="hidden rounded-md border border-line bg-btn-bg px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-btn-hover sm:inline-flex"
+                        >
+                            Open raw PDF
+                        </a>
                         <a
                             :href="previewAttachment.download_url"
                             download
-                            class="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover"
+                            class="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-on-accent hover:bg-accent-hover sm:text-sm"
                         >
                             Download
                         </a>
                         <button
                             type="button"
                             @click="previewAttachment = null"
-                            class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-sm font-medium text-ink hover:bg-btn-hover"
+                            class="rounded-md border border-line bg-btn-bg px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-btn-hover sm:px-3 sm:text-sm"
                         >
                             Close
                         </button>
                     </div>
                 </div>
 
-                <div class="flex flex-1 items-center justify-center overflow-auto bg-canvas p-4">
+                <!-- Document Zoom / Text Controls -->
+                <div
+                    v-if="!previewLoading && !previewError && previewMeta?.mode === 'pages'"
+                    class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-1.5 text-xs text-ink-muted sm:px-4"
+                >
+                    <div class="flex items-center gap-1.5">
+                        <button
+                            type="button"
+                            @click="adjustPreviewZoom(-20)"
+                            :disabled="previewZoom <= 60"
+                            class="rounded border border-line bg-canvas px-2 py-0.5 font-semibold text-ink hover:bg-surface-muted disabled:opacity-40"
+                        >
+                            &minus;
+                        </button>
+                        <span class="min-w-[3.2rem] text-center font-mono text-ink">{{ previewZoom }}%</span>
+                        <button
+                            type="button"
+                            @click="adjustPreviewZoom(20)"
+                            :disabled="previewZoom >= 200"
+                            class="rounded border border-line bg-canvas px-2 py-0.5 font-semibold text-ink hover:bg-surface-muted disabled:opacity-40"
+                        >
+                            +
+                        </button>
+                        <button
+                            type="button"
+                            @click="resetPreviewZoom"
+                            class="ml-1 rounded border border-line bg-canvas px-2 py-0.5 text-ink hover:bg-surface-muted"
+                        >
+                            Fit width
+                        </button>
+                    </div>
+                    <span v-if="previewMeta.truncated" class="text-amber-600 dark:text-amber-400">
+                        Showing first {{ previewMeta.preview_pages }} of {{ previewMeta.total_pages }} pages — download for full file.
+                    </span>
+                    <span v-else class="font-mono">
+                        {{ previewMeta.preview_pages }} / {{ previewMeta.total_pages }} {{ previewMeta.total_pages === 1 ? 'page' : 'pages' }}
+                    </span>
+                </div>
+                <div
+                    v-else-if="!previewLoading && !previewError && previewMeta?.mode === 'text'"
+                    class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-3 py-1.5 text-xs text-ink-muted sm:px-4"
+                >
+                    <button
+                        type="button"
+                        @click="previewWrapText = !previewWrapText"
+                        class="rounded border border-line bg-canvas px-2 py-0.5 font-medium text-ink hover:bg-surface-muted"
+                    >
+                        {{ previewWrapText ? 'Disable wrap' : 'Wrap lines' }}
+                    </button>
+                    <span v-if="previewMeta.truncated" class="text-amber-600 dark:text-amber-400">
+                        Showing first 64 KB — download for full file.
+                    </span>
+                </div>
+
+                <!-- Image View -->
+                <div
+                    v-if="previewAttachment.preview_kind === 'image'"
+                    class="flex min-h-[240px] flex-1 items-center justify-center overflow-auto bg-canvas p-3 sm:p-4"
+                >
                     <img
-                        v-if="previewAttachment.preview_kind === 'image'"
                         :src="previewAttachment.preview_url"
                         :alt="previewAttachment.original_name"
-                        class="max-h-[75dvh] rounded-md object-contain"
+                        class="max-h-[78dvh] max-w-full rounded-md object-contain"
                     />
-                    <iframe
-                        v-else-if="previewAttachment.preview_kind === 'pdf' || previewAttachment.preview_kind === 'text'"
+                </div>
+
+                <!-- Video / Audio View -->
+                <div
+                    v-else-if="previewAttachment.preview_kind === 'video'"
+                    class="flex min-h-[240px] flex-1 items-center justify-center overflow-auto bg-black p-2 sm:p-4"
+                >
+                    <video
                         :src="previewAttachment.preview_url"
-                        class="h-[75dvh] w-full rounded-md border border-line bg-surface"
+                        :poster="previewAttachment.thumbnail_url || undefined"
+                        controls
+                        class="max-h-[78dvh] max-w-full"
                     />
+                </div>
+                <div
+                    v-else-if="previewAttachment.preview_kind === 'audio'"
+                    class="flex flex-1 items-center justify-center bg-canvas p-6"
+                >
+                    <audio :src="previewAttachment.preview_url" controls class="w-full max-w-md" />
+                </div>
+
+                <!-- Loading / Error -->
+                <div
+                    v-else-if="previewLoading"
+                    class="flex min-h-[300px] flex-1 flex-col items-center justify-center gap-2 bg-canvas p-6 text-sm text-ink-muted"
+                >
+                    <span class="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-link" />
+                    <span>Rendering preview…</span>
+                </div>
+                <div
+                    v-else-if="previewError"
+                    class="flex min-h-[260px] flex-1 flex-col items-center justify-center gap-3 bg-canvas p-6 text-center text-sm text-ink-muted"
+                >
+                    <p>{{ previewError }}</p>
+                    <a
+                        :href="previewAttachment.download_url"
+                        download
+                        class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover"
+                    >
+                        Download file
+                    </a>
+                </div>
+
+                <!-- Rendered PDF / Office Pages -->
+                <div
+                    v-else-if="previewMeta?.mode === 'pages'"
+                    class="min-h-[320px] flex-1 overflow-auto bg-[#262a30] p-2 sm:p-4"
+                >
+                    <div
+                        class="mx-auto space-y-3 transition-[width]"
+                        :style="{
+                            width: previewZoom === 100 ? '100%' : `${previewZoom}%`,
+                            maxWidth: previewZoom === 100 ? '900px' : 'none',
+                        }"
+                    >
+                        <div
+                            v-for="pg in previewMeta.pages"
+                            :key="pg.page"
+                            class="relative overflow-hidden rounded bg-white shadow-lg"
+                        >
+                            <img
+                                :src="pg.url"
+                                :alt="`Page ${pg.page}`"
+                                loading="lazy"
+                                decoding="async"
+                                class="block h-auto w-full"
+                            />
+                            <span class="pointer-events-none absolute right-2 bottom-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10px] text-white">
+                                {{ pg.page }} / {{ previewMeta.total_pages }}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Text / Code Preview -->
+                <div
+                    v-else-if="previewMeta?.mode === 'text'"
+                    class="min-h-[260px] flex-1 overflow-auto bg-canvas p-3 sm:p-4"
+                >
+                    <pre
+                        class="rounded-md border border-line bg-surface p-3 font-mono text-xs leading-relaxed text-ink sm:p-4 sm:text-sm"
+                        :class="previewWrapText ? 'whitespace-pre-wrap break-words' : 'whitespace-pre overflow-x-auto'"
+                    >{{ previewMeta.content }}</pre>
+                </div>
+
+                <!-- Fallback PDF iframe if pdftoppm unavailable -->
+                <div
+                    v-else-if="previewMeta?.mode === 'iframe' && previewMeta.raw_pdf_url"
+                    class="flex-1 bg-canvas"
+                >
+                    <iframe
+                        :src="`${previewMeta.raw_pdf_url}#view=FitH`"
+                        class="block h-[78dvh] w-full border-0 bg-white"
+                    />
+                </div>
+
+                <!-- Unsupported -->
+                <div
+                    v-else
+                    class="flex min-h-[240px] flex-1 flex-col items-center justify-center gap-3 bg-canvas p-6 text-center text-sm text-ink-muted"
+                >
+                    <p>{{ previewMeta?.reason || 'Preview is unavailable for this file type.' }}</p>
+                    <a
+                        :href="previewAttachment.download_url"
+                        download
+                        class="rounded-md bg-accent px-3.5 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover"
+                    >
+                        Download file
+                    </a>
                 </div>
             </div>
         </div>

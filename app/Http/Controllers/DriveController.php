@@ -8,10 +8,12 @@ use App\Models\Folder;
 use App\Models\FolderPermission;
 use App\Models\User;
 use App\Services\DriveAccessService;
+use App\Services\DriveThumbnailService;
 use App\Services\HubStorageService;
+use App\Support\UploadLimits;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -21,7 +23,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class DriveController extends Controller
 {
-    public function index(Request $request, DriveAccessService $access): Response
+    public function index(Request $request, DriveAccessService $access, DriveThumbnailService $thumbs): Response
     {
         $user = $request->user();
         $isAdmin = $access->isAdmin($user);
@@ -110,10 +112,14 @@ class DriveController extends Controller
 
         return Inertia::render('Drive/Index', [
             'isAdmin' => $isAdmin,
+            'currentUserId' => $user->id,
             'search' => $search,
             'canCreateFolder' => $isAdmin && $search === '',
             'canUploadHere' => $search === '' && $access->canUploadToFolder($user, $currentFolder),
-            'maxUploadLabel' => $this->maxUploadLabel(),
+            'maxUploadLabel' => UploadLimits::effectiveLabel(),
+            'maxUploadBytes' => UploadLimits::effectiveMaxBytes(),
+            'phpPostMaxBytes' => UploadLimits::phpPostMaxBytes(),
+            'maxUploadCappedByPhp' => UploadLimits::isCappedByPhp(),
             'currentFolder' => $currentFolder ? [
                 'id' => $currentFolder->id,
                 'name' => $currentFolder->name,
@@ -136,10 +142,13 @@ class DriveController extends Controller
                 'can_manage' => $isAdmin,
                 'created_by' => $folder->creator?->name ?? 'System',
                 'updated_at' => $folder->updated_at?->format('M j, Y g:i A'),
+                'updated_at_ts' => $folder->updated_at?->timestamp ?? 0,
             ]),
-            'files' => $files->map(function (DriveFile $file) use ($user, $access) {
+            'files' => $files->map(function (DriveFile $file) use ($user, $access, $thumbs) {
                 $previewKind = $file->previewKind();
                 $canModify = $access->canModifyFile($user, $file);
+                $category = $thumbs->category($file);
+                $hasThumb = $thumbs->hasThumbnailCandidate($file);
 
                 return [
                     'id' => $file->id,
@@ -147,21 +156,54 @@ class DriveController extends Controller
                     'folder_name' => $file->folder?->name ?? 'My Drive',
                     'original_name' => $file->original_name,
                     'mime_type' => $file->mime_type,
+                    'category' => $category,
+                    'size_bytes' => (int) $file->size,
                     'size_human' => $file->humanSize(),
                     'extension' => strtoupper(pathinfo($file->original_name, PATHINFO_EXTENSION) ?: 'FILE'),
                     'can_preview' => $previewKind !== null,
                     'preview_kind' => $previewKind,
                     'can_rename' => $canModify,
                     'can_delete' => $canModify,
+                    'uploaded_by_id' => $file->uploaded_by,
                     'uploaded_by' => $file->uploader?->name ?? 'System',
                     'created_at' => $file->created_at?->format('M j, Y g:i A'),
+                    'created_at_ts' => $file->created_at?->timestamp ?? 0,
                     'download_url' => route('drive.files.download', $file),
                     'preview_url' => $previewKind !== null ? route('drive.files.preview', $file) : null,
+                    'thumbnail_url' => $hasThumb
+                        ? route('drive.files.thumbnail', ['driveFile' => $file, 'v' => (int) $file->size])
+                        : null,
+                    'text_snippet' => (! $hasThumb && $category === 'code') ? $thumbs->textSnippet($file) : null,
                 ];
             }),
             'folderPermissions' => $folderPermissions,
             'assignableUsers' => $assignableUsers,
         ]);
+    }
+
+    public function thumbnail(
+        Request $request,
+        DriveFile $driveFile,
+        DriveAccessService $access,
+        DriveThumbnailService $thumbs
+    ): BinaryFileResponse|HttpResponse {
+        abort_unless($access->canViewFile($request->user(), $driveFile), 403, 'You do not have permission to view this file.');
+
+        $thumb = $thumbs->getOrCreate($driveFile);
+        if ($thumb === null) {
+            return response('', 404);
+        }
+
+        $response = response()->file($thumb['path'], [
+            'Content-Type' => $thumb['mime'],
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+        $response->setPrivate();
+        $response->setMaxAge(604800);
+        $response->setEtag(sha1($thumb['path'].'|'.(int) @filemtime($thumb['path'])));
+        $response->isNotModified($request);
+
+        return $response;
     }
 
     public function storeFolder(Request $request, DriveAccessService $access): RedirectResponse
@@ -226,18 +268,23 @@ class DriveController extends Controller
         return back()->with('success', "Updated folder \"{$folder->name}\".");
     }
 
-    public function destroyFolder(Request $request, Folder $folder, DriveAccessService $access, HubStorageService $storage): RedirectResponse
-    {
+    public function destroyFolder(
+        Request $request,
+        Folder $folder,
+        DriveAccessService $access,
+        HubStorageService $storage,
+        DriveThumbnailService $thumbs
+    ): RedirectResponse {
         abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can delete folders.');
 
         $parentId = $folder->parent_id;
         $folderName = $folder->name;
 
-        // Clean up physical private files across the entire folder subtree first
         $subtreeIds = $access->subtreeFolderIds($folder->id);
-        $files = DriveFile::query()->whereIn('folder_id', $subtreeIds)->get(['id', 'disk', 'storage_root', 'stored_path']);
+        $files = DriveFile::query()->whereIn('folder_id', $subtreeIds)->get(['id', 'disk', 'storage_root', 'stored_path', 'size']);
 
         foreach ($files as $file) {
+            $thumbs->deleteForFile($file);
             $storage->delete($file);
         }
 
@@ -305,11 +352,20 @@ class DriveController extends Controller
 
         abort_unless($access->canUploadToFolder($request->user(), $folder), 403, 'You do not have upload permission for this folder.');
 
-        $validated = $request->validate([
-            'folder_id' => ['nullable', 'integer', 'exists:folders,id'],
-            'files' => ['required', 'array', 'min:1', 'max:20'],
-            'files.*' => ['required', 'file', 'max:102400'], // 100 MB (capped by php.ini)
-        ]);
+        $maxKb = UploadLimits::effectiveMaxKb();
+        $maxLabel = UploadLimits::effectiveLabel();
+
+        $validated = $request->validate(
+            [
+                'folder_id' => ['nullable', 'integer', 'exists:folders,id'],
+                'files' => ['required', 'array', 'min:1', 'max:20'],
+                'files.*' => ['required', 'file', "max:{$maxKb}"],
+            ],
+            [
+                'files.*.max' => "Each file must be {$maxLabel} or smaller.",
+                'files.*.uploaded' => "One of the files failed to upload (server limit is {$maxLabel}).",
+            ]
+        );
 
         $count = 0;
 
@@ -394,47 +450,20 @@ class DriveController extends Controller
         return back()->with('success', "Renamed file to \"{$driveFile->original_name}\".");
     }
 
-    public function destroyFile(Request $request, DriveFile $driveFile, DriveAccessService $access, HubStorageService $storage): RedirectResponse
-    {
+    public function destroyFile(
+        Request $request,
+        DriveFile $driveFile,
+        DriveAccessService $access,
+        HubStorageService $storage,
+        DriveThumbnailService $thumbs
+    ): RedirectResponse {
         abort_unless($access->canModifyFile($request->user(), $driveFile), 403, 'You cannot delete this file.');
 
         $name = $driveFile->original_name;
+        $thumbs->deleteForFile($driveFile);
         $storage->delete($driveFile);
         $driveFile->delete();
 
         return back()->with('success', "Deleted \"{$name}\".");
-    }
-
-    private function maxUploadLabel(): string
-    {
-        $upload = $this->iniBytes((string) ini_get('upload_max_filesize'));
-        $post = $this->iniBytes((string) ini_get('post_max_size'));
-        $limit = min($upload > 0 ? $upload : PHP_INT_MAX, $post > 0 ? $post : PHP_INT_MAX, 100 * 1024 * 1024);
-
-        if ($limit === PHP_INT_MAX) {
-            return '100 MB';
-        }
-
-        $mb = round($limit / (1024 * 1024), 1);
-
-        return "{$mb} MB";
-    }
-
-    private function iniBytes(string $val): int
-    {
-        $trimmed = trim($val);
-        if ($trimmed === '') {
-            return 0;
-        }
-
-        $unit = strtolower($trimmed[strlen($trimmed) - 1]);
-        $num = (float) $trimmed;
-
-        return (int) match ($unit) {
-            'g' => $num * 1024 * 1024 * 1024,
-            'm' => $num * 1024 * 1024,
-            'k' => $num * 1024,
-            default => $num,
-        };
     }
 }

@@ -12,14 +12,15 @@ use App\Models\ChatAttachment;
 use App\Models\ChatConversation;
 use App\Models\ChatConversationParticipant;
 use App\Models\ChatMessage;
+use App\Models\Setting;
 use App\Models\User;
+use App\Services\ChatMediaService;
 use App\Services\HubStorageService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -35,7 +36,11 @@ class ChatController extends Controller
 
     private const MAX_ATTACHMENTS_PER_MESSAGE = 5;
 
-    private const MAX_ATTACHMENT_KB = 102400; // 100 MB (capped by php.ini)
+    private const DEFAULT_MAX_UPLOAD_MB = 50;
+
+    private const MIN_UPLOAD_MB = 1;
+
+    private const MAX_UPLOAD_MB = 51200; // 50 GB ceiling before php.ini
 
     public function index(Request $request): Response
     {
@@ -124,6 +129,7 @@ class ChatController extends Controller
             ->values();
 
         $maxUploadBytes = $this->effectiveMaxUploadBytes();
+        $postMaxBytes = $this->iniBytes((string) ini_get('post_max_size'));
 
         return Inertia::render('Chat/Index', [
             'globalRoom' => $globalRoom,
@@ -136,6 +142,8 @@ class ChatController extends Controller
             'canModerate' => $this->canModerate($user),
             'maxUploadBytes' => $maxUploadBytes,
             'maxUploadLabel' => $this->formatBytesLabel($maxUploadBytes),
+            'maxRequestBytes' => $postMaxBytes > 0 ? $postMaxBytes : null,
+            'maxRequestLabel' => $postMaxBytes > 0 ? $this->formatBytesLabel($postMaxBytes) : null,
             'maxAttachmentsPerMessage' => self::MAX_ATTACHMENTS_PER_MESSAGE,
             'reverbConfigured' => config('broadcasting.default') === 'reverb'
                 && ! empty(config('broadcasting.connections.reverb.key')),
@@ -383,8 +391,12 @@ class ChatController extends Controller
         ]);
     }
 
-    public function leaveGroup(Request $request, ChatConversation $conversation, HubStorageService $storage): JsonResponse
-    {
+    public function leaveGroup(
+        Request $request,
+        ChatConversation $conversation,
+        HubStorageService $storage,
+        ChatMediaService $media
+    ): JsonResponse {
         $user = $request->user();
         $this->ensureParticipant($conversation, $user);
 
@@ -402,6 +414,7 @@ class ChatController extends Controller
                 ->get(['id', 'disk', 'storage_root', 'stored_path']);
 
             foreach ($attachments as $attachment) {
+                $media->deleteCache((int) $attachment->id);
                 $storage->delete($attachment);
             }
 
@@ -471,11 +484,18 @@ class ChatController extends Controller
             }
         });
 
+        $maxUploadBytes = $this->effectiveMaxUploadBytes();
+        $maxAttachmentKb = max(1, (int) floor($maxUploadBytes / 1024));
+        $maxUploadLabel = $this->formatBytesLabel($maxUploadBytes);
+
         $validated = $request->validate([
             'body' => ['nullable', 'string', 'max:2000'],
             'reply_to_id' => ['nullable', 'integer', $replyRule],
             'attachments' => ['nullable', 'array', 'max:'.self::MAX_ATTACHMENTS_PER_MESSAGE],
-            'attachments.*' => ['required', 'file', 'max:'.self::MAX_ATTACHMENT_KB],
+            'attachments.*' => ['required', 'file', 'max:'.$maxAttachmentKb],
+        ], [
+            'attachments.max' => 'You can attach up to '.self::MAX_ATTACHMENTS_PER_MESSAGE.' files per message.',
+            'attachments.*.max' => "Each chat attachment must be {$maxUploadLabel} or smaller.",
         ]);
 
         $body = (string) ($validated['body'] ?? '');
@@ -613,8 +633,12 @@ class ChatController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, ChatMessage $chatMessage, HubStorageService $storage): JsonResponse
-    {
+    public function destroy(
+        Request $request,
+        ChatMessage $chatMessage,
+        HubStorageService $storage,
+        ChatMediaService $media
+    ): JsonResponse {
         $user = $request->user();
         $isOwner = $chatMessage->user_id !== null && (int) $chatMessage->user_id === (int) $user->id;
         $conversationId = $chatMessage->conversation_id;
@@ -643,6 +667,7 @@ class ChatController extends Controller
 
         $attachments = $chatMessage->attachments()->get(['id', 'disk', 'storage_root', 'stored_path']);
         foreach ($attachments as $attachment) {
+            $media->deleteCache((int) $attachment->id);
             $storage->delete($attachment);
         }
 
@@ -682,25 +707,105 @@ class ChatController extends Controller
         );
     }
 
-    public function previewAttachment(Request $request, ChatAttachment $attachment, HubStorageService $storage): BinaryFileResponse
-    {
+    public function previewAttachment(
+        Request $request,
+        ChatAttachment $attachment,
+        HubStorageService $storage,
+        ChatMediaService $media
+    ): BinaryFileResponse {
         $this->authorizeAttachmentAccess($attachment, $request->user());
-        abort_unless($attachment->previewKind() !== null, 415, 'Preview is disabled for this file type. Please download it instead.');
+        $kind = $attachment->previewKind();
+        abort_unless($kind !== null, 415, 'Preview is disabled for this file type. Please download it instead.');
+
+        $disk = $storage->diskForRecord($attachment);
+        abort_unless($disk->exists($attachment->stored_path), 404, 'File missing from private storage.');
+        $sourcePath = $disk->path($attachment->stored_path);
+
+        if ($kind === 'office') {
+            $pdfPath = $media->ensurePdfPath($attachment, $sourcePath);
+            abort_unless($pdfPath !== null && is_file($pdfPath), 415, 'Document conversion unavailable. Please download it instead.');
+
+            return response()->file($pdfPath, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'inline; filename="'.pathinfo($attachment->safeDownloadName(), PATHINFO_FILENAME).'.pdf"',
+                'Cache-Control' => 'private, max-age=86400',
+                'X-Content-Type-Options' => 'nosniff',
+            ]);
+        }
+
+        $mime = match ($kind) {
+            'pdf' => 'application/pdf',
+            'text' => 'text/plain; charset=UTF-8',
+            default => $attachment->mime_type,
+        };
+
+        return response()->file($sourcePath, [
+            'Content-Type' => $mime,
+            'Content-Disposition' => 'inline; filename="'.$attachment->safeDownloadName().'"',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function thumbnailAttachment(
+        Request $request,
+        ChatAttachment $attachment,
+        HubStorageService $storage,
+        ChatMediaService $media
+    ): BinaryFileResponse {
+        $this->authorizeAttachmentAccess($attachment, $request->user());
+        abort_unless($attachment->supportsThumbnail(), 404, 'Thumbnail unavailable.');
+
         $disk = $storage->diskForRecord($attachment);
         abort_unless($disk->exists($attachment->stored_path), 404, 'File missing from private storage.');
 
-        $mime = str_starts_with(strtolower($attachment->mime_type), 'text/plain')
-            ? 'text/plain; charset=UTF-8'
-            : $attachment->mime_type;
+        $thumbPath = $media->ensureThumbnail($attachment, $disk->path($attachment->stored_path));
+        abort_unless($thumbPath !== null && is_file($thumbPath), 404, 'Thumbnail unavailable.');
 
-        return response()->file(
-            $disk->path($attachment->stored_path),
-            [
-                'Content-Type' => $mime,
-                'Content-Disposition' => 'inline; filename="'.$attachment->safeDownloadName().'"',
-                'X-Content-Type-Options' => 'nosniff',
-            ]
-        );
+        $mime = str_ends_with(strtolower($thumbPath), '.png') ? 'image/png' : 'image/jpeg';
+
+        return response()->file($thumbPath, [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function previewMetaAttachment(
+        Request $request,
+        ChatAttachment $attachment,
+        HubStorageService $storage,
+        ChatMediaService $media
+    ): JsonResponse {
+        $this->authorizeAttachmentAccess($attachment, $request->user());
+        abort_unless($attachment->previewKind() !== null, 415, 'Preview is disabled for this file type.');
+
+        $disk = $storage->diskForRecord($attachment);
+        abort_unless($disk->exists($attachment->stored_path), 404, 'File missing from private storage.');
+
+        return response()->json($media->getPreviewMeta($attachment, $disk->path($attachment->stored_path)));
+    }
+
+    public function previewPageAttachment(
+        Request $request,
+        ChatAttachment $attachment,
+        int $page,
+        HubStorageService $storage,
+        ChatMediaService $media
+    ): BinaryFileResponse {
+        $this->authorizeAttachmentAccess($attachment, $request->user());
+        abort_unless($attachment->isPdf() || $attachment->isOfficeDocument(), 415, 'Page preview unavailable for this file type.');
+
+        $disk = $storage->diskForRecord($attachment);
+        abort_unless($disk->exists($attachment->stored_path), 404, 'File missing from private storage.');
+
+        $pagePath = $media->renderPdfPage($attachment, $disk->path($attachment->stored_path), $page);
+        abort_unless($pagePath !== null && is_file($pagePath), 404, 'Preview page unavailable.');
+
+        return response()->file($pagePath, [
+            'Content-Type' => 'image/png',
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     private function authorizeAttachmentAccess(ChatAttachment $attachment, User $user): void
@@ -967,6 +1072,7 @@ class ChatController extends Controller
     private function serializeAttachment(ChatAttachment $attachment): array
     {
         $previewKind = $attachment->previewKind();
+        $hasThumb = $attachment->supportsThumbnail();
 
         return [
             'id' => $attachment->id,
@@ -977,8 +1083,11 @@ class ChatController extends Controller
             'size_human' => $attachment->humanSize(),
             'can_preview' => $previewKind !== null,
             'preview_kind' => $previewKind,
+            'has_thumbnail' => $hasThumb,
+            'thumbnail_url' => $hasThumb ? route('chat.attachments.thumbnail', $attachment, false) : null,
             'download_url' => route('chat.attachments.download', $attachment, false),
             'preview_url' => $previewKind !== null ? route('chat.attachments.preview', $attachment, false) : null,
+            'preview_meta_url' => $previewKind !== null ? route('chat.attachments.preview-meta', $attachment, false) : null,
         ];
     }
 
@@ -1021,11 +1130,19 @@ class ChatController extends Controller
         ];
     }
 
+    private function configuredMaxUploadMb(): int
+    {
+        $raw = Setting::getValue('chat_max_upload_size_mb', self::DEFAULT_MAX_UPLOAD_MB);
+        $mb = is_numeric($raw) ? (int) $raw : self::DEFAULT_MAX_UPLOAD_MB;
+
+        return max(self::MIN_UPLOAD_MB, min(self::MAX_UPLOAD_MB, $mb));
+    }
+
     private function effectiveMaxUploadBytes(): int
     {
         $upload = $this->iniBytes((string) ini_get('upload_max_filesize'));
         $post = $this->iniBytes((string) ini_get('post_max_size'));
-        $appCap = self::MAX_ATTACHMENT_KB * 1024;
+        $appCap = $this->configuredMaxUploadMb() * 1024 * 1024;
 
         return min(
             $upload > 0 ? $upload : $appCap,
@@ -1036,9 +1153,16 @@ class ChatController extends Controller
 
     private function formatBytesLabel(int $bytes): string
     {
-        $mb = round($bytes / (1024 * 1024), 1);
+        $mb = $bytes / (1024 * 1024);
+        if ($mb >= 1024) {
+            $gb = round($mb / 1024, 1);
 
-        return "{$mb} MB";
+            return (fmod($gb, 1.0) === 0.0 ? (string) (int) $gb : (string) $gb).' GB';
+        }
+
+        $rounded = round($mb, 1);
+
+        return (fmod($rounded, 1.0) === 0.0 ? (string) (int) $rounded : (string) $rounded).' MB';
     }
 
     private function iniBytes(string $val): int

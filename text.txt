@@ -1,923 +1,577 @@
 yushie@Samsung:/opt/lampp/htdocs/gog$ cd /opt/lampp/htdocs/gog
 
-echo "=== ENV (broadcast / reverb / url / disk, secret masked) ==="
-grep -E '^(APP_URL|BROADCAST_|REVERB_|VITE_REVERB_|SESSION_DRIVER|FILESYSTEM_DISK)' .env 2>/dev/null | sed -E 's/(SECRET=).+/\1[MASKED]/'
-
-echo "=== PHP UPLOAD LIMITS ==="
-php -r 'echo "CLI upload_max_filesize=" . ini_get("upload_max_filesize") . " post_max_size=" . ini_get("post_max_size") . " max_file_uploads=" . ini_get("max_file_uploads") . "\n";'
-grep -E '^(upload_max_filesize|post_max_size|max_file_uploads)' /opt/lampp/etc/php.ini 2>/dev/null || true
-
-echo "=== REVERB PACKAGES & PROCESS ==="
-grep -E '"laravel/reverb"|"laravel-echo"|"pusher-js"' composer.json package.json 2>/dev/null || true
-ps aux | grep -i '[r]everb' || echo "No reverb process running"
-ss -tlnp 2>/dev/null | grep -E ':8080|:6001|:8000' || true
-
-echo "=== MIGRATE STATUS ==="
-php artisan migrate:status
-
-echo "=== BOOTSTRAP/APP.PHP ==="
-cat bootstrap/app.php
-
-echo "=== ECHO CONFIG ==="
-cat resources/js/echo.js 2>/dev/null || ls -la resources/js/
-
-echo "=== BROADCASTING / REVERB / FILESYSTEMS ==="
-cat config/broadcasting.php 2>/dev/null || true
-echo "--- config/reverb.php ---"
-cat config/reverb.php 2>/dev/null || echo "No config/reverb.php"
-echo "--- config/filesystems.php ---"
-cat config/filesystems.php 2>/dev/null || true
-
-echo "=== STORAGE/APP LAYOUT ==="
-ls -la storage/app 2>/dev/null || true
-
-echo "=== DRIVE CONTROLLER ==="
-cat app/Http/Controllers/DriveController.php 2>/dev/null || true
-=== ENV (broadcast / reverb / url / disk, secret masked) ===
-APP_URL=http://localhost:8000
-SESSION_DRIVER=database
-BROADCAST_CONNECTION=reverb
-FILESYSTEM_DISK=local
-BROADCAST_CONNECTION=reverb
-REVERB_SERVER_HOST=127.0.0.1
-REVERB_SERVER_PORT=8080
-REVERB_HOST=127.0.0.1
-REVERB_PORT=8080
-REVERB_SCHEME=http
-VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"
-VITE_REVERB_HOST=auto
-VITE_REVERB_PORT="${REVERB_PORT}"
-VITE_REVERB_SCHEME="${REVERB_SCHEME}"
-REVERB_APP_ID=143668
-REVERB_APP_KEY=2ecc5ac06e62022eb4d5
-REVERB_APP_SECRET=[MASKED]
-=== PHP UPLOAD LIMITS ===
-CLI upload_max_filesize=2M post_max_size=8M max_file_uploads=20
-post_max_size = 50G
-upload_max_filesize = 50G
-max_file_uploads = 9999
-=== REVERB PACKAGES & PROCESS ===
-composer.json:        "laravel/reverb": "^1.15",
-package.json:        "laravel-echo": "^2.6.3",
-package.json:        "pusher-js": "^8.6.0",
-yushie     29770  0.0  0.3 138216 52720 pts/0    S+   00:00   0:02 php artisan reverb:start --debug
-LISTEN 0      128                   127.0.0.1:8000       0.0.0.0:*    users:(("php",pid=38847,fd=9))        
-LISTEN 0      511                   127.0.0.1:8080       0.0.0.0:*    users:(("php",pid=29770,fd=8))        
-=== MIGRATE STATUS ===
-
-  Migration name .................................................................................................................... Batch / Status  
-  0001_01_01_000000_create_users_table ..................................................................................................... [1] Ran  
-  0001_01_01_000001_create_cache_table ..................................................................................................... [1] Ran  
-  0001_01_01_000002_create_jobs_table ...................................................................................................... [1] Ran  
-  2026_12_21_000001_create_ip_control_and_settings_tables .................................................................................. [1] Ran  
-  2026_12_21_000002_create_drive_tables .................................................................................................... [2] Ran  
-  2026_12_21_000003_create_forum_tables .................................................................................................... [3] Ran  
-  2026_12_21_000004_create_chat_messages_table ............................................................................................. [4] Ran  
-  2026_12_21_145002_create_permission_tables ............................................................................................... [1] Ran  
-  2026_12_22_000001_add_username_to_users_table ............................................................................................ [5] Ran  
-  2026_12_22_000005_create_chat_conversations_tables ....................................................................................... [6] Ran  
-
-=== BOOTSTRAP/APP.PHP ===
-<?php
-
-use Illuminate\Foundation\Application;
-use Illuminate\Foundation\Configuration\Exceptions;
-use Illuminate\Foundation\Configuration\Middleware;
-
-return Application::configure(basePath: dirname(__DIR__))
-    ->withRouting(
-        web: __DIR__.'/../routes/web.php',
-        commands: __DIR__.'/../routes/console.php',
-        channels: __DIR__.'/../routes/channels.php',
-        health: '/up',
-    )
-    ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trustProxies(at: ['127.0.0.1', '::1']);
-
-        $middleware->web(append: [
-            \App\Http\Middleware\HandleInertiaRequests::class,
-            \App\Http\Middleware\EnforceTailscaleIp::class,
-        ]);
-
-        $middleware->alias([
-            'role' => \Spatie\Permission\Middleware\RoleMiddleware::class,
-            'permission' => \Spatie\Permission\Middleware\PermissionMiddleware::class,
-            'role_or_permission' => \Spatie\Permission\Middleware\RoleOrPermissionMiddleware::class,
-        ]);
-    })
-    ->withExceptions(function (Exceptions $exceptions): void {
-        //
-    })->create();
-=== ECHO CONFIG ===
-import Echo from 'laravel-echo';
-import Pusher from 'pusher-js';
-
-let echoInstance = null;
-
-function readCsrfHeaders() {
-    const headers = {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-    };
-
-    const metaToken = document.querySelector('meta[name="csrf-token"]')?.content;
-    if (metaToken) {
-        headers['X-CSRF-TOKEN'] = metaToken;
-    }
-
-    const xsrfPair = document.cookie
-        .split('; ')
-        .find((row) => row.startsWith('XSRF-TOKEN='));
-
-    if (xsrfPair) {
-        const value = xsrfPair.split('=').slice(1).join('=');
-        headers['X-XSRF-TOKEN'] = decodeURIComponent(value);
-    }
-
-    return headers;
-}
-
-export function getEcho() {
-    const key = import.meta.env.VITE_REVERB_APP_KEY;
-    if (!key) {
-        return null;
-    }
-
-    if (echoInstance) {
-        return echoInstance;
-    }
-
-    window.Pusher = Pusher;
-
-    const envHost = import.meta.env.VITE_REVERB_HOST;
-    const wsHost = !envHost || envHost === 'auto' ? window.location.hostname : envHost;
-    const scheme = import.meta.env.VITE_REVERB_SCHEME ?? 'http';
-    const port = Number(import.meta.env.VITE_REVERB_PORT ?? 8080);
-
-    echoInstance = new Echo({
-        broadcaster: 'reverb',
-        key,
-        wsHost,
-        wsPort: port,
-        wssPort: port,
-        forceTLS: scheme === 'https',
-        enabledTransports: ['ws', 'wss'],
-        authorizer: (channel) => ({
-            authorize: (socketId, callback) => {
-                fetch('/broadcasting/auth', {
-                    method: 'POST',
-                    credentials: 'same-origin',
-                    headers: readCsrfHeaders(),
-                    body: JSON.stringify({
-                        socket_id: socketId,
-                        channel_name: channel.name,
-                    }),
-                })
-                    .then(async (res) => {
-                        if (!res.ok) {
-                            const text = await res.text();
-                            throw new Error(text || `Broadcast auth failed (${res.status})`);
-                        }
-
-                        return res.json();
-                    })
-                    .then((data) => callback(null, data))
-                    .catch((error) => callback(error, null));
-            },
-        }),
-    });
-
-    window.Echo = echoInstance;
-
-    return echoInstance;
-}
-
-export { readCsrfHeaders };
-=== BROADCASTING / REVERB / FILESYSTEMS ===
-<?php
-
-return [
-
-    /*
-    |--------------------------------------------------------------------------
-    | Default Broadcaster
-    |--------------------------------------------------------------------------
-    |
-    | This option controls the default broadcaster that will be used by the
-    | framework when an event needs to be broadcast. You may set this to
-    | any of the connections defined in the "connections" array below.
-    |
-    | Supported: "reverb", "pusher", "ably", "mercure", "redis", "log", "null"
-    |
-    */
-
-    'default' => env('BROADCAST_CONNECTION', 'null'),
-
-    /*
-    |--------------------------------------------------------------------------
-    | Broadcast Connections
-    |--------------------------------------------------------------------------
-    |
-    | Here you may define all of the broadcast connections that will be used
-    | to broadcast events to other systems or over WebSockets. Samples of
-    | each available type of connection are provided inside this array.
-    |
-    */
-
-    'connections' => [
-
-        'reverb' => [
-            'driver' => 'reverb',
-            'key' => env('REVERB_APP_KEY'),
-            'secret' => env('REVERB_APP_SECRET'),
-            'app_id' => env('REVERB_APP_ID'),
-            'options' => [
-                'host' => env('REVERB_HOST'),
-                'port' => env('REVERB_PORT', 443),
-                'scheme' => env('REVERB_SCHEME', 'https'),
-                'useTLS' => env('REVERB_SCHEME', 'https') === 'https',
-            ],
-            'client_options' => [
-                // Guzzle client options: https://docs.guzzlephp.org/en/stable/request-options.html
-            ],
-        ],
-
-        'pusher' => [
-            'driver' => 'pusher',
-            'key' => env('PUSHER_APP_KEY'),
-            'secret' => env('PUSHER_APP_SECRET'),
-            'app_id' => env('PUSHER_APP_ID'),
-            'options' => [
-                'cluster' => env('PUSHER_APP_CLUSTER'),
-                'host' => env('PUSHER_HOST') ?: 'api-'.env('PUSHER_APP_CLUSTER', 'mt1').'.pusher.com',
-                'port' => env('PUSHER_PORT', 443),
-                'scheme' => env('PUSHER_SCHEME', 'https'),
-                'encrypted' => true,
-                'useTLS' => env('PUSHER_SCHEME', 'https') === 'https',
-            ],
-            'client_options' => [
-                // Guzzle client options: https://docs.guzzlephp.org/en/stable/request-options.html
-            ],
-        ],
-
-        'ably' => [
-            'driver' => 'ably',
-            'key' => env('ABLY_KEY'),
-        ],
-
-        'mercure' => [
-            'driver' => 'mercure',
-            'url' => env('MERCURE_URL'),
-            'public_url' => env('MERCURE_PUBLIC_URL'),
-            'secret' => env('MERCURE_JWT_SECRET'),
-            'encryption_key' => env('MERCURE_ENCRYPTION_KEY'),
-            'claims' => [
-                'iss' => env('MERCURE_JWT_ISSUER'),
-                'client_id' => env('APP_NAME'),
-            ],
-            'cookie_name' => env('MERCURE_COOKIE_NAME'),
-            'subscribe_expiration' => (int) env('MERCURE_SUBSCRIBE_EXPIRATION', 5),
-            'async' => (bool) env('MERCURE_ASYNC', false),
-        ],
-
-        'log' => [
-            'driver' => 'log',
-        ],
-
-        'null' => [
-            'driver' => 'null',
-        ],
-
-    ],
-
-];
---- config/reverb.php ---
-<?php
-
-return [
-
-    /*
-    |--------------------------------------------------------------------------
-    | Default Reverb Server
-    |--------------------------------------------------------------------------
-    |
-    | This option controls the default server used by Reverb to handle
-    | incoming messages as well as broadcasting message to all your
-    | connected clients. At this time only "reverb" is supported.
-    |
-    */
-
-    'default' => env('REVERB_SERVER', 'reverb'),
-
-    /*
-    |--------------------------------------------------------------------------
-    | Reverb Servers
-    |--------------------------------------------------------------------------
-    |
-    | Here you may define details for each of the supported Reverb servers.
-    | Each server has its own configuration options that are defined in
-    | the array below. You should ensure all the options are present.
-    |
-    */
-
-    'servers' => [
-
-        'reverb' => [
-            'host' => env('REVERB_SERVER_HOST', '0.0.0.0'),
-            'port' => env('REVERB_SERVER_PORT', 8080),
-            'path' => env('REVERB_SERVER_PATH', ''),
-            'hostname' => env('REVERB_HOST'),
-            'options' => [
-                'tls' => [],
-            ],
-            'max_request_size' => env('REVERB_MAX_REQUEST_SIZE', 10_000),
-            'scaling' => [
-                'enabled' => env('REVERB_SCALING_ENABLED', false),
-                'channel' => env('REVERB_SCALING_CHANNEL', 'reverb'),
-                'server' => [
-                    'url' => env('REDIS_URL'),
-                    'host' => env('REDIS_HOST', '127.0.0.1'),
-                    'port' => env('REDIS_PORT', '6379'),
-                    'username' => env('REDIS_USERNAME'),
-                    'password' => env('REDIS_PASSWORD'),
-                    'database' => env('REDIS_DB', '0'),
-                    'timeout' => env('REDIS_TIMEOUT', 60),
-                ],
-            ],
-            'pulse_ingest_interval' => env('REVERB_PULSE_INGEST_INTERVAL', 15),
-            'telescope_ingest_interval' => env('REVERB_TELESCOPE_INGEST_INTERVAL', 15),
-        ],
-
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Reverb Applications
-    |--------------------------------------------------------------------------
-    |
-    | Here you may define how Reverb applications are managed. If you choose
-    | to use the "config" provider, you may define an array of apps which
-    | your server will support, including their connection credentials.
-    |
-    */
-
-    'apps' => [
-
-        'provider' => 'config',
-
-        'apps' => [
-            [
-                'key' => env('REVERB_APP_KEY'),
-                'secret' => env('REVERB_APP_SECRET'),
-                'app_id' => env('REVERB_APP_ID'),
-                'options' => [
-                    'host' => env('REVERB_HOST'),
-                    'port' => env('REVERB_PORT', 443),
-                    'scheme' => env('REVERB_SCHEME', 'https'),
-                    'useTLS' => env('REVERB_SCHEME', 'https') === 'https',
-                ],
-                'allowed_origins' => ['*'],
-                'ping_interval' => env('REVERB_APP_PING_INTERVAL', 60),
-                'activity_timeout' => env('REVERB_APP_ACTIVITY_TIMEOUT', 30),
-                'max_connections' => env('REVERB_APP_MAX_CONNECTIONS'),
-                'max_message_size' => env('REVERB_APP_MAX_MESSAGE_SIZE', 10_000),
-                'max_channels_per_connection' => env('REVERB_APP_MAX_CHANNELS_PER_CONNECTION', 1000),
-                'accept_client_events_from' => env('REVERB_APP_ACCEPT_CLIENT_EVENTS_FROM', 'members'),
-                'rate_limiting' => [
-                    'enabled' => env('REVERB_APP_RATE_LIMITING_ENABLED', false),
-                    'max_attempts' => env('REVERB_APP_RATE_LIMIT_MAX_ATTEMPTS', 60),
-                    'decay_seconds' => env('REVERB_APP_RATE_LIMIT_DECAY_SECONDS', 60),
-                    'terminate_on_limit' => env('REVERB_APP_RATE_LIMIT_TERMINATE', false),
-                ],
-            ],
-        ],
-
-    ],
-
-];
---- config/filesystems.php ---
-<?php
-
-return [
-
-    /*
-    |--------------------------------------------------------------------------
-    | Default Filesystem Disk
-    |--------------------------------------------------------------------------
-    |
-    | Here you may specify the default filesystem disk that should be used
-    | by the framework. The "local" disk, as well as a variety of cloud
-    | based disks are available to your application for file storage.
-    |
-    */
-
-    'default' => env('FILESYSTEM_DISK', 'local'),
-
-    /*
-    |--------------------------------------------------------------------------
-    | Filesystem Disks
-    |--------------------------------------------------------------------------
-    |
-    | Below you may configure as many filesystem disks as necessary, and you
-    | may even configure multiple disks for the same driver. Examples for
-    | most supported storage drivers are configured here for reference.
-    |
-    | Supported drivers: "local", "ftp", "sftp", "s3"
-    |
-    */
-
-    'disks' => [
-
-        'local' => [
-            'driver' => 'local',
-            'root' => storage_path('app/private'),
-            'serve' => true,
-            'throw' => false,
-            'report' => false,
-        ],
-
-        'public' => [
-            'driver' => 'local',
-            'root' => storage_path('app/public'),
-            'url' => rtrim(env('APP_URL', 'http://localhost'), '/').'/storage',
-            'visibility' => 'public',
-            'throw' => false,
-            'report' => false,
-        ],
-
-        's3' => [
-            'driver' => 's3',
-            'key' => env('AWS_ACCESS_KEY_ID'),
-            'secret' => env('AWS_SECRET_ACCESS_KEY'),
-            'region' => env('AWS_DEFAULT_REGION'),
-            'bucket' => env('AWS_BUCKET'),
-            'url' => env('AWS_URL'),
-            'endpoint' => env('AWS_ENDPOINT'),
-            'use_path_style_endpoint' => env('AWS_USE_PATH_STYLE_ENDPOINT', false),
-            'throw' => false,
-            'report' => false,
-        ],
-
-    ],
-
-    /*
-    |--------------------------------------------------------------------------
-    | Symbolic Links
-    |--------------------------------------------------------------------------
-    |
-    | Here you may configure the symbolic links that will be created when the
-    | `storage:link` Artisan command is executed. The array keys should be
-    | the locations of the links and the values should be their targets.
-    |
-    */
-
-    'links' => [
-        public_path('storage') => storage_path('app/public'),
-    ],
-
-];
-=== STORAGE/APP LAYOUT ===
-total 20
-drwxrwxr-x 4 yushie yushie 4096 Sep 30 21:56 .
-drwxrwxr-x 6 yushie yushie 4096 Dec 21 23:15 ..
--rw-rw-r-- 1 yushie yushie   33 Sep 30 21:56 .gitignore
-drwxrwxr-x 3 yushie yushie 4096 Dec 22 00:31 private
-drwxrwxr-x 2 yushie yushie 4096 Sep 30 21:56 public
-=== DRIVE CONTROLLER ===
-<?php
-
-namespace App\Http\Controllers;
-
-use App\Enums\UserRole;
-use App\Models\DriveFile;
-use App\Models\Folder;
-use App\Models\FolderPermission;
-use App\Models\User;
-use App\Services\DriveAccessService;
-use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
-use Inertia\Inertia;
-use Inertia\Response;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
-use Symfony\Component\HttpFoundation\StreamedResponse;
-
-class DriveController extends Controller
-{
-    public function index(Request $request, DriveAccessService $access): Response
-    {
-        $user = $request->user();
-        $isAdmin = $access->isAdmin($user);
-        $search = trim((string) $request->query('search', ''));
-        $folderId = $request->query('folder');
-        $currentFolder = null;
-
-        if ($folderId !== null && $folderId !== '') {
-            $currentFolder = Folder::query()->with('creator:id,name')->findOrFail((int) $folderId);
-            abort_unless($access->canViewFolder($user, $currentFolder), 403, 'You do not have permission to view this folder.');
-        }
-
-        if ($search !== '') {
-            $folders = Folder::query()
-                ->with('creator:id,name')
-                ->withCount(['children', 'files', 'permissions'])
-                ->where('name', 'like', "%{$search}%")
-                ->orderBy('name')
-                ->get()
-                ->filter(fn (Folder $folder) => $access->canViewFolder($user, $folder))
-                ->values();
-
-            $files = DriveFile::query()
-                ->with(['uploader:id,name', 'folder:id,name'])
-                ->where('original_name', 'like', "%{$search}%")
-                ->orderByDesc('created_at')
-                ->get()
-                ->filter(fn (DriveFile $file) => $access->canViewFile($user, $file))
-                ->values();
-        } else {
-            $folders = Folder::query()
-                ->with('creator:id,name')
-                ->withCount(['children', 'files', 'permissions'])
-                ->where('parent_id', $currentFolder?->id)
-                ->orderBy('name')
-                ->get()
-                ->filter(fn (Folder $folder) => $access->canViewFolder($user, $folder))
-                ->values();
-
-            $files = DriveFile::query()
-                ->with(['uploader:id,name', 'folder:id,name'])
-                ->where('folder_id', $currentFolder?->id)
-                ->orderByDesc('created_at')
-                ->get();
-        }
-
-        $sharedFolders = ($currentFolder === null && $search === '')
-            ? $access->sharedFoldersHiddenFromRoot($user)->map(fn (Folder $folder) => [
-                'id' => $folder->id,
-                'name' => $folder->name,
-                'visibility' => $folder->visibility,
-                'can_upload' => $access->canUploadToFolder($user, $folder),
-            ])->values()
-            : collect();
-
-        $folderPermissions = [];
-        $assignableUsers = [];
-
-        if ($isAdmin && $currentFolder !== null) {
-            $folderPermissions = FolderPermission::query()
-                ->with(['user:id,name,username', 'granter:id,name'])
-                ->where('folder_id', $currentFolder->id)
-                ->get()
-                ->sortBy(fn (FolderPermission $perm) => strtolower($perm->user?->name ?? ''))
-                ->values()
-                ->map(fn (FolderPermission $perm) => [
-                    'id' => $perm->id,
-                    'user_id' => $perm->user_id,
-                    'user_name' => $perm->user?->name ?? 'Deleted User',
-                    'user_username' => $perm->user?->username ?? '',
-                    'can_view' => $perm->can_view,
-                    'can_upload' => $perm->can_upload,
-                    'granted_by' => $perm->granter?->name ?? 'System',
-                ]);
-
-            $assignableUsers = User::query()
-                ->role(UserRole::User->value)
-                ->orderBy('name')
-                ->get(['id', 'name', 'username'])
-                ->map(fn (User $member) => [
-                    'id' => $member->id,
-                    'name' => $member->name,
-                    'username' => $member->username,
-                ]);
-        }
-
-        return Inertia::render('Drive/Index', [
-            'isAdmin' => $isAdmin,
-            'search' => $search,
-            'canCreateFolder' => $isAdmin && $search === '',
-            'canUploadHere' => $search === '' && $access->canUploadToFolder($user, $currentFolder),
-            'maxUploadLabel' => $this->maxUploadLabel(),
-            'currentFolder' => $currentFolder ? [
-                'id' => $currentFolder->id,
-                'name' => $currentFolder->name,
-                'parent_id' => $currentFolder->parent_id,
-                'visibility' => $currentFolder->visibility,
-                'can_upload' => $access->canUploadToFolder($user, $currentFolder),
-                'can_manage' => $isAdmin,
-                'created_by' => $currentFolder->creator?->name ?? 'System',
-            ] : null,
-            'breadcrumbs' => $currentFolder ? $access->breadcrumbs($user, $currentFolder) : [],
-            'sharedFolders' => $sharedFolders,
-            'folders' => $folders->map(fn (Folder $folder) => [
-                'id' => $folder->id,
-                'name' => $folder->name,
-                'visibility' => $folder->visibility,
-                'subfolders_count' => $folder->children_count,
-                'files_count' => $folder->files_count,
-                'permissions_count' => $isAdmin ? $folder->permissions_count : null,
-                'can_upload' => $access->canUploadToFolder($user, $folder),
-                'can_manage' => $isAdmin,
-                'created_by' => $folder->creator?->name ?? 'System',
-                'updated_at' => $folder->updated_at?->format('M j, Y g:i A'),
-            ]),
-            'files' => $files->map(function (DriveFile $file) use ($user, $access) {
-                $previewKind = $file->previewKind();
-                $canModify = $access->canModifyFile($user, $file);
-
-                return [
-                    'id' => $file->id,
-                    'folder_id' => $file->folder_id,
-                    'folder_name' => $file->folder?->name ?? 'My Drive',
-                    'original_name' => $file->original_name,
-                    'mime_type' => $file->mime_type,
-                    'size_human' => $file->humanSize(),
-                    'extension' => strtoupper(pathinfo($file->original_name, PATHINFO_EXTENSION) ?: 'FILE'),
-                    'can_preview' => $previewKind !== null,
-                    'preview_kind' => $previewKind,
-                    'can_rename' => $canModify,
-                    'can_delete' => $canModify,
-                    'uploaded_by' => $file->uploader?->name ?? 'System',
-                    'created_at' => $file->created_at?->format('M j, Y g:i A'),
-                    'download_url' => route('drive.files.download', $file),
-                    'preview_url' => $previewKind !== null ? route('drive.files.preview', $file) : null,
-                ];
-            }),
-            'folderPermissions' => $folderPermissions,
-            'assignableUsers' => $assignableUsers,
-        ]);
-    }
-
-    public function storeFolder(Request $request, DriveAccessService $access): RedirectResponse
-    {
-        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can create folders.');
-
-        $request->merge([
-            'name' => trim((string) $request->input('name', '')),
-            'parent_id' => $request->input('parent_id') ?: null,
-        ]);
-
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:160'],
-            'parent_id' => ['nullable', 'integer', 'exists:folders,id'],
-            'visibility' => ['required', Rule::in(['members', 'restricted'])],
-        ]);
-
-        $duplicate = Folder::query()
-            ->where('parent_id', $validated['parent_id'])
-            ->whereRaw('LOWER(name) = ?', [Str::lower($validated['name'])])
-            ->exists();
-
-        if ($duplicate) {
-            return back()->with('error', "A folder named \"{$validated['name']}\" already exists here.");
-        }
-
-        $folder = Folder::create([
-            'name' => $validated['name'],
-            'parent_id' => $validated['parent_id'],
-            'visibility' => $validated['visibility'],
-            'created_by' => $request->user()->id,
-        ]);
-
-        return back()->with('success', "Created folder \"{$folder->name}\".");
-    }
-
-    public function updateFolder(Request $request, Folder $folder, DriveAccessService $access): RedirectResponse
-    {
-        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can edit folders.');
-
-        $request->merge([
-            'name' => trim((string) $request->input('name', '')),
-        ]);
-
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:160'],
-            'visibility' => ['required', Rule::in(['members', 'restricted'])],
-        ]);
-
-        $duplicate = Folder::query()
-            ->where('parent_id', $folder->parent_id)
-            ->where('id', '!=', $folder->id)
-            ->whereRaw('LOWER(name) = ?', [Str::lower($validated['name'])])
-            ->exists();
-
-        if ($duplicate) {
-            return back()->with('error', "Another folder named \"{$validated['name']}\" already exists at this level.");
-        }
-
-        $folder->update($validated);
-
-        return back()->with('success', "Updated folder \"{$folder->name}\".");
-    }
-
-    public function destroyFolder(Request $request, Folder $folder, DriveAccessService $access): RedirectResponse
-    {
-        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can delete folders.');
-
-        $parentId = $folder->parent_id;
-        $folderName = $folder->name;
-
-        // Clean up physical private files across the entire folder subtree first
-        $subtreeIds = $access->subtreeFolderIds($folder->id);
-        $files = DriveFile::query()->whereIn('folder_id', $subtreeIds)->get(['id', 'disk', 'stored_path']);
-
-        foreach ($files as $file) {
-            Storage::disk($file->disk)->delete($file->stored_path);
-        }
-
-        $folder->delete();
-
-        $redirect = $parentId
-            ? redirect()->route('drive.index', ['folder' => $parentId])
-            : redirect()->route('drive.index');
-
-        return $redirect->with('success', "Deleted folder \"{$folderName}\" and {$files->count()} file(s).");
-    }
-
-    public function savePermission(Request $request, Folder $folder, DriveAccessService $access): RedirectResponse
-    {
-        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can manage folder access.');
-
-        $validated = $request->validate([
-            'user_id' => ['required', 'integer', 'exists:users,id'],
-            'can_view' => ['required', 'boolean'],
-            'can_upload' => ['required', 'boolean'],
-        ]);
-
-        $targetUser = User::query()->findOrFail($validated['user_id']);
-
-        if ($access->isAdmin($targetUser)) {
-            return back()->with('error', 'Admins and Super Admins already have full access to all folders.');
-        }
-
-        $canUpload = (bool) $validated['can_upload'];
-        $canView = $canUpload ? true : (bool) $validated['can_view'];
-
-        FolderPermission::query()->updateOrCreate(
-            [
-                'folder_id' => $folder->id,
-                'user_id' => $targetUser->id,
-            ],
-            [
-                'can_view' => $canView,
-                'can_upload' => $canUpload,
-                'granted_by' => $request->user()->id,
-            ]
-        );
-
-        return back()->with('success', "Updated permissions for {$targetUser->name} on \"{$folder->name}\".");
-    }
-
-    public function destroyPermission(
-        Request $request,
-        Folder $folder,
-        FolderPermission $permission,
-        DriveAccessService $access
-    ): RedirectResponse {
-        abort_unless($access->isAdmin($request->user()), 403, 'Only Admins can manage folder access.');
-        abort_unless($permission->folder_id === $folder->id, 404);
-
-        $permission->delete();
-
-        return back()->with('success', 'Removed folder access override.');
-    }
-
-    public function storeFiles(Request $request, DriveAccessService $access): RedirectResponse
-    {
-        $folderId = $request->input('folder_id') ?: null;
-        $folder = $folderId !== null ? Folder::query()->findOrFail((int) $folderId) : null;
-
-        abort_unless($access->canUploadToFolder($request->user(), $folder), 403, 'You do not have upload permission for this folder.');
-
-        $validated = $request->validate([
-            'folder_id' => ['nullable', 'integer', 'exists:folders,id'],
-            'files' => ['required', 'array', 'min:1', 'max:20'],
-            'files.*' => ['required', 'file', 'max:102400'], // 100 MB (capped by php.ini)
-        ]);
-
-        $count = 0;
-
-        foreach ($validated['files'] as $uploaded) {
-            $originalName = Str::limit(basename($uploaded->getClientOriginalName()), 240, '');
-            $extension = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', (string) $uploaded->getClientOriginalExtension()));
-            $storedFilename = (string) Str::uuid().($extension !== '' ? ".{$extension}" : '');
-
-            $storedPath = Storage::disk('local')->putFileAs('drive', $uploaded, $storedFilename);
-
-            if ($storedPath === false) {
-                return back()->with('error', "Failed to store \"{$originalName}\" on disk.");
-            }
-
-            DriveFile::create([
-                'folder_id' => $folder?->id,
-                'original_name' => $originalName !== '' ? $originalName : $storedFilename,
-                'stored_path' => $storedPath,
-                'disk' => 'local',
-                'mime_type' => Str::limit((string) ($uploaded->getMimeType() ?: 'application/octet-stream'), 150, ''),
-                'size' => (int) ($uploaded->getSize() ?: 0),
-                'uploaded_by' => $request->user()->id,
-            ]);
-
-            $count++;
-        }
-
-        return back()->with('success', "Uploaded {$count} file(s) securely.");
-    }
-
-    public function download(Request $request, DriveFile $driveFile, DriveAccessService $access): StreamedResponse
-    {
-        abort_unless($access->canViewFile($request->user(), $driveFile), 403, 'You do not have permission to download this file.');
-        abort_unless(Storage::disk($driveFile->disk)->exists($driveFile->stored_path), 404, 'File missing from private storage.');
-
-        return Storage::disk($driveFile->disk)->download(
-            $driveFile->stored_path,
-            $driveFile->safeDownloadName(),
-            ['X-Content-Type-Options' => 'nosniff']
-        );
-    }
-
-    public function preview(Request $request, DriveFile $driveFile, DriveAccessService $access): BinaryFileResponse
-    {
-        abort_unless($access->canViewFile($request->user(), $driveFile), 403, 'You do not have permission to preview this file.');
-        abort_unless($driveFile->previewKind() !== null, 415, 'Preview is disabled for this file type. Please download it instead.');
-        abort_unless(Storage::disk($driveFile->disk)->exists($driveFile->stored_path), 404, 'File missing from private storage.');
-
-        $mime = str_starts_with(strtolower($driveFile->mime_type), 'text/plain')
-            ? 'text/plain; charset=UTF-8'
-            : $driveFile->mime_type;
-
-        return response()->file(
-            Storage::disk($driveFile->disk)->path($driveFile->stored_path),
-            [
-                'Content-Type' => $mime,
-                'Content-Disposition' => 'inline; filename="'.$driveFile->safeDownloadName().'"',
-                'X-Content-Type-Options' => 'nosniff',
-            ]
-        );
-    }
-
-    public function updateFile(Request $request, DriveFile $driveFile, DriveAccessService $access): RedirectResponse
-    {
-        abort_unless($access->canModifyFile($request->user(), $driveFile), 403, 'You cannot rename this file.');
-
-        $request->merge([
-            'original_name' => trim(str_replace(['/', '\\'], '', (string) $request->input('original_name', ''))),
-        ]);
-
-        $validated = $request->validate([
-            'original_name' => ['required', 'string', 'max:240'],
-        ]);
-
-        $driveFile->update([
-            'original_name' => $validated['original_name'],
-        ]);
-
-        return back()->with('success', "Renamed file to \"{$driveFile->original_name}\".");
-    }
-
-    public function destroyFile(Request $request, DriveFile $driveFile, DriveAccessService $access): RedirectResponse
-    {
-        abort_unless($access->canModifyFile($request->user(), $driveFile), 403, 'You cannot delete this file.');
-
-        $name = $driveFile->original_name;
-        Storage::disk($driveFile->disk)->delete($driveFile->stored_path);
-        $driveFile->delete();
-
-        return back()->with('success', "Deleted \"{$name}\".");
-    }
-
-    private function maxUploadLabel(): string
-    {
-        $upload = $this->iniBytes((string) ini_get('upload_max_filesize'));
-        $post = $this->iniBytes((string) ini_get('post_max_size'));
-        $limit = min($upload > 0 ? $upload : PHP_INT_MAX, $post > 0 ? $post : PHP_INT_MAX, 100 * 1024 * 1024);
-
-        if ($limit === PHP_INT_MAX) {
-            return '100 MB';
-        }
-
-        $mb = round($limit / (1024 * 1024), 1);
-
-        return "{$mb} MB";
-    }
-
-    private function iniBytes(string $val): int
-    {
-        $trimmed = trim($val);
-        if ($trimmed === '') {
-            return 0;
-        }
-
-        $unit = strtolower($trimmed[strlen($trimmed) - 1]);
-        $num = (float) $trimmed;
-
-        return (int) match ($unit) {
-            'g' => $num * 1024 * 1024 * 1024,
-            'm' => $num * 1024 * 1024,
-            'k' => $num * 1024,
-            default => $num,
-        };
-    }
-}
+echo "=== 1-80 (props & state) ==="
+nl -ba resources/js/Pages/Chat/Index.vue | sed -n '1,80p'
+echo "=== 305-345 (attachment helpers) ==="
+nl -ba resources/js/Pages/Chat/Index.vue | sed -n '305,345p'
+echo "=== 518-580 (staged attachment helpers) ==="
+nl -ba resources/js/Pages/Chat/Index.vue | sed -n '518,580p'
+echo "=== 825-932 (upload XHR + sendMessage) ==="
+nl -ba resources/js/Pages/Chat/Index.vue | sed -n '825,932p'
+echo "=== 1805-1900 (message attachment cards) ==="
+nl -ba resources/js/Pages/Chat/Index.vue | sed -n '1805,1900p'
+echo "=== 1938-2025 (composer & staged strip) ==="
+nl -ba resources/js/Pages/Chat/Index.vue | sed -n '1938,2025p'
+echo "=== 2285-2355 (preview modal) ==="
+nl -ba resources/js/Pages/Chat/Index.vue | sed -n '2285,2355p'
+echo "=== LIBREOFFICE SNAP CHECK ==="
+printf "hello\n" > /tmp/lo-test.txt
+/snap/bin/libreoffice --headless --nologo --nofirststartwizard -env:UserInstallation=file:///tmp/lo-prof --convert-to pdf --outdir /tmp /tmp/lo-test.txt && ls -lh /tmp/lo-test.pdf
+rm -rf /tmp/lo-test.txt /tmp/lo-test.pdf /tmp/lo-prof
+=== 1-80 (props & state) ===
+     1	<script setup>
+     2	import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+     3	import { usePage } from '@inertiajs/vue3';
+     4	import ActionMenu from '@/Components/ActionMenu.vue';
+     5	import AppLayout from '@/Layouts/AppLayout.vue';
+     6	import UserAvatar from '@/Components/UserAvatar.vue';
+     7	import { getEcho, readCsrfHeaders } from '@/echo';
+     8	import { useConfirm } from '@/composables/useConfirm';
+     9	
+    10	const { confirm } = useConfirm();
+    11	
+    12	const props = defineProps({
+    13	    globalRoom: Object,
+    14	    conversations: Array,
+    15	    activeConversationKey: { type: String, default: 'global' },
+    16	    autoOpenThread: Boolean,
+    17	    directoryUsers: Array,
+    18	    initialMessages: Array,
+    19	    hasMoreMessages: Boolean,
+    20	    canModerate: Boolean,
+    21	    maxUploadBytes: { type: Number, default: 2 * 1024 * 1024 },
+    22	    maxUploadLabel: { type: String, default: '2 MB' },
+    23	    maxAttachmentsPerMessage: { type: Number, default: 5 },
+    24	    reverbConfigured: Boolean,
+    25	    currentUser: Object,
+    26	});
+    27	
+    28	const page = usePage();
+    29	const chatTopic = computed(() => page.props.hub?.chatTopic ?? '');
+    30	
+    31	const globalMeta = ref({
+    32	    ...(props.globalRoom ?? {
+    33	        key: 'global',
+    34	        id: null,
+    35	        type: 'global',
+    36	        display_name: 'Global Chat',
+    37	        last_message: null,
+    38	        last_message_at_iso: null,
+    39	    }),
+    40	});
+    41	const globalUnreadCount = ref(0);
+    42	
+    43	const conversationList = ref([...(props.conversations ?? [])]);
+    44	const activeKey = ref(props.activeConversationKey || 'global');
+    45	const mobilePane = ref(props.autoOpenThread ? 'thread' : 'list');
+    46	const showInfoPanel = ref(false);
+    47	
+    48	const sidebarSearch = ref('');
+    49	const sidebarFilter = ref('all');
+    50	
+    51	const messages = ref([...(props.initialMessages ?? [])]);
+    52	const hasMore = ref(Boolean(props.hasMoreMessages));
+    53	const loadingThread = ref(false);
+    54	const loadingOlder = ref(false);
+    55	
+    56	const onlineUsers = ref([]);
+    57	const connectionState = ref(props.reverbConfigured ? 'connecting' : 'unconfigured');
+    58	const broadcastWarning = ref('');
+    59	const actionError = ref('');
+    60	
+    61	const draft = ref('');
+    62	const draftsByKey = ref({});
+    63	const pendingByKey = ref({});
+    64	const uploadProgress = ref(null);
+    65	const isDraggingFile = ref(false);
+    66	const sending = ref(false);
+    67	const replyingTo = ref(null);
+    68	
+    69	const previewAttachment = ref(null);
+    70	
+    71	const editingMessageId = ref(null);
+    72	const editBody = ref('');
+    73	const savingEdit = ref(false);
+    74	
+    75	const typingByRoom = ref({});
+    76	let typingCleanupTimer = null;
+    77	let lastWhisperAt = 0;
+    78	let pendingIdCounter = 0;
+    79	
+    80	// New Message / Group Modal
+=== 305-345 (attachment helpers) ===
+   305	
+   306	const attachmentBadgeClass = (att) => {
+   307	    const kind = att.preview_kind;
+   308	    if (kind === 'image') return 'border-accent-line bg-accent-soft text-accent-ink';
+   309	    if (kind === 'pdf') return 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/50 dark:text-rose-300';
+   310	    if (kind === 'video') return 'border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800/60 dark:bg-indigo-950/50 dark:text-indigo-300';
+   311	    if (kind === 'audio') return 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-300';
+   312	    if (kind === 'text') return 'border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/50 dark:text-sky-300';
+   313	    return 'border-line bg-canvas-inset text-ink-muted';
+   314	};
+   315	
+   316	const imageAttachments = (msg) =>
+   317	    (msg.attachments ?? []).filter((a) => a.preview_kind === 'image' && a.preview_url);
+   318	
+   319	const nonImageAttachments = (msg) =>
+   320	    (msg.attachments ?? []).filter((a) => !(a.preview_kind === 'image' && a.preview_url));
+   321	
+   322	const summarizeMessageAttachments = (attachments = []) => {
+   323	    if (!attachments.length) return '';
+   324	    const allImages = attachments.every((a) => a.preview_kind === 'image');
+   325	    if (allImages) return attachments.length === 1 ? 'Sent a photo' : `Sent ${attachments.length} photos`;
+   326	    if (attachments.length === 1) return `Sent ${attachments[0].original_name}`;
+   327	    return `Sent ${attachments.length} files`;
+   328	};
+   329	
+   330	const makeExcerpt = (msg) => {
+   331	    const compact = String(msg?.body ?? '').replace(/\s+/g, ' ').trim();
+   332	    if (compact) return compact.length > 80 ? `${compact.slice(0, 77)}…` : compact;
+   333	    return summarizeMessageAttachments(msg?.attachments ?? []) || 'Attachment';
+   334	};
+   335	
+   336	const replyPreviewText = (msg) => {
+   337	    const compact = String(msg?.body ?? '').replace(/\s+/g, ' ').trim();
+   338	    return compact || summarizeMessageAttachments(msg?.attachments ?? []) || 'Attachment';
+   339	};
+   340	
+   341	const previewLine = (summary) => {
+   342	    if (!summary) return 'No messages yet';
+   343	    const prefix = Number(summary.user_id) === Number(props.currentUser.id)
+   344	        ? 'You: '
+   345	        : (summary.author_name ? `${summary.author_name}: ` : '');
+=== 518-580 (staged attachment helpers) ===
+   518	// Staged attachment helpers
+   519	const addPendingFiles = (fileList) => {
+   520	    const incoming = Array.from(fileList ?? []);
+   521	    if (!incoming.length) return;
+   522	
+   523	    actionError.value = '';
+   524	    const key = activeKey.value;
+   525	    const existing = [...(pendingByKey.value[key] ?? [])];
+   526	
+   527	    for (const file of incoming) {
+   528	        if (existing.length >= props.maxAttachmentsPerMessage) {
+   529	            actionError.value = `Maximum ${props.maxAttachmentsPerMessage} files per message.`;
+   530	            break;
+   531	        }
+   532	        if (props.maxUploadBytes > 0 && file.size > props.maxUploadBytes) {
+   533	            actionError.value = `"${file.name}" (${formatBytes(file.size)}) exceeds the ${props.maxUploadLabel} server upload limit.`;
+   534	            continue;
+   535	        }
+   536	        const isImage =
+   537	            file.type.startsWith('image/') &&
+   538	            file.type !== 'image/svg+xml' &&
+   539	            !/\.(svgz?|html?|xml)$/i.test(file.name);
+   540	        existing.push({
+   541	            id: `pending-${++pendingIdCounter}`,
+   542	            file,
+   543	            name: file.name || `upload-${pendingIdCounter}`,
+   544	            size: file.size,
+   545	            isImage,
+   546	            previewUrl: isImage ? URL.createObjectURL(file) : null,
+   547	        });
+   548	    }
+   549	
+   550	    pendingByKey.value = { ...pendingByKey.value, [key]: existing };
+   551	};
+   552	
+   553	const onFilePickerChange = (event) => {
+   554	    addPendingFiles(event.target.files);
+   555	    if (event.target) event.target.value = '';
+   556	};
+   557	
+   558	const removePendingFile = (id) => {
+   559	    const key = activeKey.value;
+   560	    const current = pendingByKey.value[key] ?? [];
+   561	    const removed = current.find((item) => item.id === id);
+   562	    if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+   563	    pendingByKey.value = {
+   564	        ...pendingByKey.value,
+   565	        [key]: current.filter((item) => item.id !== id),
+   566	    };
+   567	};
+   568	
+   569	const clearPendingFilesForKey = (key) => {
+   570	    const current = pendingByKey.value[key] ?? [];
+   571	    current.forEach((item) => {
+   572	        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+   573	    });
+   574	    const next = { ...pendingByKey.value };
+   575	    delete next[key];
+   576	    pendingByKey.value = next;
+   577	};
+   578	
+   579	const onComposerPaste = (event) => {
+   580	    const items = Array.from(event.clipboardData?.items ?? []);
+=== 825-932 (upload XHR + sendMessage) ===
+   825	};
+   826	
+   827	const postFormDataWithProgress = (url, formData) =>
+   828	    new Promise((resolve, reject) => {
+   829	        const xhr = new XMLHttpRequest();
+   830	        xhr.open('POST', url, true);
+   831	        xhr.withCredentials = true;
+   832	
+   833	        const headers = readCsrfHeaders(false);
+   834	        Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+   835	
+   836	        xhr.upload.onprogress = (event) => {
+   837	            if (event.lengthComputable) {
+   838	                uploadProgress.value = Math.min(100, Math.round((event.loaded / event.total) * 100));
+   839	            }
+   840	        };
+   841	
+   842	        xhr.onload = () => {
+   843	            let data = {};
+   844	            try {
+   845	                data = JSON.parse(xhr.responseText || '{}');
+   846	            } catch {
+   847	                data = {};
+   848	            }
+   849	            if (xhr.status >= 200 && xhr.status < 300) {
+   850	                resolve(data);
+   851	            } else {
+   852	                const msg = xhr.status === 413
+   853	                    ? `Upload too large for server limit (${props.maxUploadLabel}).`
+   854	                    : extractErrorMessage(data, xhr.status);
+   855	                reject(new Error(msg));
+   856	            }
+   857	        };
+   858	
+   859	        xhr.onerror = () => reject(new Error('Network error while uploading attachment(s).'));
+   860	        xhr.send(formData);
+   861	    });
+   862	
+   863	const sendMessage = async () => {
+   864	    const body = draft.value.trim();
+   865	    const keySnapshot = activeKey.value;
+   866	    const filesToSend = [...(pendingByKey.value[keySnapshot] ?? [])];
+   867	
+   868	    if ((!body && !filesToSend.length) || sending.value) return;
+   869	
+   870	    sending.value = true;
+   871	    actionError.value = '';
+   872	    broadcastWarning.value = '';
+   873	
+   874	    const conversationId = keySnapshot === 'global' ? null : Number(keySnapshot);
+   875	    const replyToId = replyingTo.value?.id ?? null;
+   876	
+   877	    try {
+   878	        let data;
+   879	
+   880	        if (filesToSend.length) {
+   881	            uploadProgress.value = 0;
+   882	            const formData = new FormData();
+   883	            formData.append('body', body);
+   884	            if (conversationId !== null) formData.append('conversation_id', String(conversationId));
+   885	            if (replyToId !== null) formData.append('reply_to_id', String(replyToId));
+   886	            filesToSend.forEach((item) => formData.append('attachments[]', item.file, item.name));
+   887	            data = await postFormDataWithProgress('/chat/messages', formData);
+   888	        } else {
+   889	            const res = await fetch('/chat/messages', {
+   890	                method: 'POST',
+   891	                credentials: 'same-origin',
+   892	                headers: readCsrfHeaders(true),
+   893	                body: JSON.stringify({
+   894	                    body,
+   895	                    reply_to_id: replyToId,
+   896	                    conversation_id: conversationId,
+   897	                }),
+   898	            });
+   899	            data = await res.json().catch(() => ({}));
+   900	            if (!res.ok) throw new Error(extractErrorMessage(data, res.status));
+   901	        }
+   902	
+   903	        if (activeKey.value === keySnapshot) {
+   904	            upsertMessage(data.message);
+   905	        }
+   906	        updateRoomSummaryFromMessage(data.message, false);
+   907	        draft.value = '';
+   908	        draftsByKey.value[keySnapshot] = '';
+   909	        clearPendingFilesForKey(keySnapshot);
+   910	        replyingTo.value = null;
+   911	        await nextTick();
+   912	        autoResizeComposer();
+   913	
+   914	        if (data.broadcasted === false) {
+   915	            broadcastWarning.value = 'Saved to history, but Reverb did not broadcast live.';
+   916	        }
+   917	        await scrollToBottom();
+   918	    } catch (error) {
+   919	        actionError.value = error.message || 'Could not send message.';
+   920	    } finally {
+   921	        uploadProgress.value = null;
+   922	        sending.value = false;
+   923	        composerEl.value?.focus();
+   924	    }
+   925	};
+   926	
+   927	const onComposerKeydown = (event) => {
+   928	    if (event.key === 'Enter' && !event.shiftKey) {
+   929	        event.preventDefault();
+   930	        sendMessage();
+   931	    }
+   932	};
+=== 1805-1900 (message attachment cards) ===
+  1805	                                            <!-- Message Images -->
+  1806	                                            <div
+  1807	                                                v-if="imageAttachments(row.message).length"
+  1808	                                                class="grid gap-1.5"
+  1809	                                                :class="[
+  1810	                                                    imageAttachments(row.message).length > 1 ? 'grid-cols-2' : 'grid-cols-1',
+  1811	                                                    row.message.body || nonImageAttachments(row.message).length ? 'mb-2' : '',
+  1812	                                                ]"
+  1813	                                            >
+  1814	                                                <button
+  1815	                                                    v-for="img in imageAttachments(row.message)"
+  1816	                                                    :key="img.id"
+  1817	                                                    type="button"
+  1818	                                                    @click="previewAttachment = img"
+  1819	                                                    class="block overflow-hidden rounded-lg border border-line bg-canvas text-left transition hover:opacity-95"
+  1820	                                                >
+  1821	                                                    <img
+  1822	                                                        :src="img.preview_url"
+  1823	                                                        :alt="img.original_name"
+  1824	                                                        loading="lazy"
+  1825	                                                        class="max-h-64 w-full object-cover"
+  1826	                                                    />
+  1827	                                                </button>
+  1828	                                            </div>
+  1829	
+  1830	                                            <!-- Non-image Attachments -->
+  1831	                                            <div
+  1832	                                                v-if="nonImageAttachments(row.message).length"
+  1833	                                                class="space-y-1.5"
+  1834	                                                :class="row.message.body ? 'mb-2' : ''"
+  1835	                                            >
+  1836	                                                <div
+  1837	                                                    v-for="att in nonImageAttachments(row.message)"
+  1838	                                                    :key="att.id"
+  1839	                                                    class="overflow-hidden rounded-lg border border-line bg-canvas"
+  1840	                                                >
+  1841	                                                    <video
+  1842	                                                        v-if="att.preview_kind === 'video' && att.preview_url"
+  1843	                                                        :src="att.preview_url"
+  1844	                                                        controls
+  1845	                                                        preload="metadata"
+  1846	                                                        class="max-h-60 w-full bg-black"
+  1847	                                                    />
+  1848	                                                    <audio
+  1849	                                                        v-else-if="att.preview_kind === 'audio' && att.preview_url"
+  1850	                                                        :src="att.preview_url"
+  1851	                                                        controls
+  1852	                                                        preload="metadata"
+  1853	                                                        class="w-60 max-w-full p-2"
+  1854	                                                    />
+  1855	
+  1856	                                                    <div class="flex items-center justify-between gap-2.5 px-2.5 py-2">
+  1857	                                                        <div class="flex min-w-0 items-center gap-2">
+  1858	                                                            <span
+  1859	                                                                class="shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs font-semibold uppercase"
+  1860	                                                                :class="attachmentBadgeClass(att)"
+  1861	                                                            >
+  1862	                                                                {{ att.extension.slice(0, 5) }}
+  1863	                                                            </span>
+  1864	                                                            <div class="min-w-0">
+  1865	                                                                <p class="truncate text-xs font-semibold text-ink" :title="att.original_name">
+  1866	                                                                    {{ att.original_name }}
+  1867	                                                                </p>
+  1868	                                                                <p class="text-xs text-ink-subtle">{{ att.size_human }}</p>
+  1869	                                                            </div>
+  1870	                                                        </div>
+  1871	                                                        <div class="flex shrink-0 items-center gap-1.5">
+  1872	                                                            <button
+  1873	                                                                v-if="att.preview_kind === 'pdf' || att.preview_kind === 'text'"
+  1874	                                                                type="button"
+  1875	                                                                @click="previewAttachment = att"
+  1876	                                                                class="rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-medium text-ink hover:bg-btn-hover"
+  1877	                                                            >
+  1878	                                                                View
+  1879	                                                            </button>
+  1880	                                                            <a
+  1881	                                                                :href="att.download_url"
+  1882	                                                                download
+  1883	                                                                class="rounded-md border border-line bg-surface px-2 py-0.5 text-xs font-medium text-ink hover:bg-btn-hover"
+  1884	                                                            >
+  1885	                                                                Download
+  1886	                                                            </a>
+  1887	                                                        </div>
+  1888	                                                    </div>
+  1889	                                                </div>
+  1890	                                            </div>
+  1891	
+  1892	                                            <!-- Message Text / Edit -->
+  1893	                                            <template v-if="editingMessageId !== row.message.id">
+  1894	                                                <div v-if="row.message.body" class="whitespace-pre-wrap break-words">
+  1895	                                                    {{ row.message.body }}
+  1896	                                                    <span v-if="row.message.is_edited" class="ml-1 text-xs italic text-ink-subtle">(edited)</span>
+  1897	                                                </div>
+  1898	                                                <div v-else-if="row.message.is_edited" class="text-xs italic text-ink-subtle">
+  1899	                                                    (edited)
+  1900	                                                </div>
+=== 1938-2025 (composer & staged strip) ===
+  1938	                <!-- Composer -->
+  1939	                <form @submit.prevent="sendMessage" class="relative border-t border-line bg-canvas-inset p-2.5 sm:px-4">
+  1940	                    <div
+  1941	                        v-if="typingText"
+  1942	                        class="pointer-events-none absolute bottom-full left-3 mb-1 rounded-md border border-line bg-surface px-2 py-0.5 text-xs italic text-ink-muted shadow-xs"
+  1943	                    >
+  1944	                        {{ typingText }}
+  1945	                    </div>
+  1946	
+  1947	                    <div v-if="replyingTo" class="mb-2 flex items-center justify-between gap-2 rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink-muted">
+  1948	                        <div class="min-w-0 truncate">
+  1949	                            Replying to <strong class="text-ink">{{ replyingTo.author_name }}</strong>: {{ replyPreviewText(replyingTo) }}
+  1950	                        </div>
+  1951	                        <button type="button" @click="replyingTo = null" class="shrink-0 font-bold text-ink-subtle">&#10005;</button>
+  1952	                    </div>
+  1953	
+  1954	                    <!-- Staged Attachments Strip -->
+  1955	                    <div v-if="pendingFiles.length" class="mb-2 flex flex-wrap gap-2">
+  1956	                        <div
+  1957	                            v-for="item in pendingFiles"
+  1958	                            :key="item.id"
+  1959	                            class="flex max-w-[220px] items-center gap-2 rounded-md border border-line bg-surface p-1.5 pr-2"
+  1960	                        >
+  1961	                            <img
+  1962	                                v-if="item.isImage && item.previewUrl"
+  1963	                                :src="item.previewUrl"
+  1964	                                :alt="item.name"
+  1965	                                class="h-9 w-9 shrink-0 rounded object-cover"
+  1966	                            />
+  1967	                            <span
+  1968	                                v-else
+  1969	                                class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-line bg-canvas-inset font-mono text-xs font-semibold uppercase text-ink-muted"
+  1970	                            >
+  1971	                                {{ (item.name.split('.').pop() || 'FILE').slice(0, 4) }}
+  1972	                            </span>
+  1973	                            <div class="min-w-0 flex-1">
+  1974	                                <p class="truncate text-xs font-medium text-ink">{{ item.name }}</p>
+  1975	                                <p class="text-xs text-ink-subtle">{{ formatBytes(item.size) }}</p>
+  1976	                            </div>
+  1977	                            <button
+  1978	                                type="button"
+  1979	                                :disabled="sending"
+  1980	                                @click="removePendingFile(item.id)"
+  1981	                                class="shrink-0 text-xs font-bold text-danger hover:opacity-80 disabled:opacity-40"
+  1982	                                aria-label="Remove attachment"
+  1983	                            >
+  1984	                                &#10005;
+  1985	                            </button>
+  1986	                        </div>
+  1987	                    </div>
+  1988	
+  1989	                    <!-- Upload Progress Bar -->
+  1990	                    <div v-if="uploadProgress !== null" class="mb-2 space-y-1">
+  1991	                        <div class="h-1.5 w-full overflow-hidden rounded-full bg-line">
+  1992	                            <div class="h-full bg-accent transition-all" :style="{ width: `${uploadProgress}%` }" />
+  1993	                        </div>
+  1994	                        <p class="text-right text-xs font-medium text-ink-muted">Uploading {{ uploadProgress }}%</p>
+  1995	                    </div>
+  1996	
+  1997	                    <input
+  1998	                        ref="fileInputEl"
+  1999	                        type="file"
+  2000	                        multiple
+  2001	                        class="hidden"
+  2002	                        @change="onFilePickerChange"
+  2003	                    />
+  2004	
+  2005	                    <div class="flex items-end gap-2">
+  2006	                        <button
+  2007	                            type="button"
+  2008	                            :disabled="sending || pendingFiles.length >= maxAttachmentsPerMessage"
+  2009	                            @click="fileInputEl?.click()"
+  2010	                            class="inline-flex h-[2.375rem] w-[2.375rem] shrink-0 items-center justify-center rounded-md border border-line bg-btn-bg text-ink transition hover:bg-btn-hover disabled:opacity-45"
+  2011	                            :title="`Attach files (max ${maxAttachmentsPerMessage}, up to ${maxUploadLabel} each)`"
+  2012	                            aria-label="Attach files"
+  2013	                        >
+  2014	                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9">
+  2015	                                <path stroke-linecap="round" stroke-linejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13" />
+  2016	                            </svg>
+  2017	                        </button>
+  2018	
+  2019	                        <textarea
+  2020	                            ref="composerEl"
+  2021	                            v-model="draft"
+  2022	                            rows="1"
+  2023	                            maxlength="2000"
+  2024	                            :placeholder="isGlobalActive ? 'Message Global Chat…' : `Message ${activeConversation.display_name}…`"
+  2025	                            @input="emitTypingWhisper"
+=== 2285-2355 (preview modal) ===
+  2285	            </div>
+  2286	        </div>
+  2287	
+  2288	        <!-- Attachment Lightbox Preview Modal -->
+  2289	        <div
+  2290	            v-if="previewAttachment"
+  2291	            class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs"
+  2292	            @click.self="previewAttachment = null"
+  2293	        >
+  2294	            <div class="flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-md border border-line bg-surface shadow-2xl">
+  2295	                <div class="flex items-center justify-between gap-3 border-b border-line bg-canvas-inset px-4 py-2.5">
+  2296	                    <div class="min-w-0">
+  2297	                        <p class="truncate text-sm font-semibold text-ink">{{ previewAttachment.original_name }}</p>
+  2298	                        <p class="truncate text-xs text-ink-subtle">{{ previewAttachment.size_human }} &middot; {{ previewAttachment.mime_type }}</p>
+  2299	                    </div>
+  2300	                    <div class="flex shrink-0 items-center gap-2">
+  2301	                        <a
+  2302	                            :href="previewAttachment.download_url"
+  2303	                            download
+  2304	                            class="rounded-md bg-accent px-3 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-hover"
+  2305	                        >
+  2306	                            Download
+  2307	                        </a>
+  2308	                        <button
+  2309	                            type="button"
+  2310	                            @click="previewAttachment = null"
+  2311	                            class="rounded-md border border-line bg-btn-bg px-3 py-1.5 text-sm font-medium text-ink hover:bg-btn-hover"
+  2312	                        >
+  2313	                            Close
+  2314	                        </button>
+  2315	                    </div>
+  2316	                </div>
+  2317	
+  2318	                <div class="flex flex-1 items-center justify-center overflow-auto bg-canvas p-4">
+  2319	                    <img
+  2320	                        v-if="previewAttachment.preview_kind === 'image'"
+  2321	                        :src="previewAttachment.preview_url"
+  2322	                        :alt="previewAttachment.original_name"
+  2323	                        class="max-h-[75dvh] rounded-md object-contain"
+  2324	                    />
+  2325	                    <iframe
+  2326	                        v-else-if="previewAttachment.preview_kind === 'pdf' || previewAttachment.preview_kind === 'text'"
+  2327	                        :src="previewAttachment.preview_url"
+  2328	                        class="h-[75dvh] w-full rounded-md border border-line bg-surface"
+  2329	                    />
+  2330	                </div>
+  2331	            </div>
+  2332	        </div>
+  2333	
+  2334	        <!-- New Direct Message / New Group Modal -->
+  2335	        <div
+  2336	            v-if="showNewModal"
+  2337	            class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 backdrop-blur-xs"
+  2338	            @click.self="showNewModal = false"
+  2339	        >
+  2340	            <div class="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-md border border-line bg-surface shadow-xl">
+  2341	                <div class="flex items-center justify-between border-b border-line bg-canvas-inset px-4 py-2.5">
+  2342	                    <h3 class="text-base font-semibold text-ink">New conversation</h3>
+  2343	                    <button type="button" @click="showNewModal = false" class="text-sm text-ink-subtle hover:text-ink">&#10005;</button>
+  2344	                </div>
+  2345	
+  2346	                <div class="flex border-b border-line bg-surface">
+  2347	                    <button
+  2348	                        type="button"
+  2349	                        @click="newModalTab = 'direct'"
+  2350	                        class="flex-1 border-b-2 px-4 py-2 text-sm font-semibold transition"
+  2351	                        :class="newModalTab === 'direct' ? 'border-link text-link' : 'border-transparent text-ink-muted hover:text-ink'"
+  2352	                    >
+  2353	                        Direct message
+  2354	                    </button>
+  2355	                    <button
+=== LIBREOFFICE SNAP CHECK ===
+Error: source file could not be loaded
 yushie@Samsung:/opt/lampp/htdocs/gog$ 

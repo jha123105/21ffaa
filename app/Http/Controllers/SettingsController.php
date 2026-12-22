@@ -6,7 +6,9 @@ use App\Enums\UserRole;
 use App\Models\ChatAttachment;
 use App\Models\DriveFile;
 use App\Models\Setting;
+use App\Services\DriveThumbnailService;
 use App\Services\HubStorageService;
+use App\Support\UploadLimits;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -19,7 +21,7 @@ use Inertia\Response;
 
 class SettingsController extends Controller
 {
-    public function index(Request $request, HubStorageService $storage): Response
+    public function index(Request $request, HubStorageService $storage, DriveThumbnailService $thumbs): Response
     {
         $user = $request->user();
         $isSuperAdmin = $user->hasRole(UserRole::SuperAdmin->value);
@@ -80,7 +82,24 @@ class SettingsController extends Controller
                 'chat_attachments_count' => Schema::hasTable('chat_attachments') ? ChatAttachment::count() : 0,
                 'files_outside_current' => $storage->countFilesOutside($storage->currentRoot()),
             ] : null,
+            'uploadSettings' => $isSuperAdmin ? [
+                'max_upload_size_mb' => UploadLimits::configuredMb(),
+                'chat_max_upload_size_mb' => UploadLimits::chatConfiguredMb(),
+                'min_mb' => UploadLimits::MIN_MB,
+                'max_mb' => UploadLimits::MAX_MB,
+                'effective_label' => UploadLimits::effectiveLabel(),
+                'effective_mb' => UploadLimits::effectiveMaxMb(),
+                'is_capped_by_php' => UploadLimits::isCappedByPhp(),
+                'chat_effective_label' => UploadLimits::chatEffectiveLabel(),
+                'chat_effective_mb' => UploadLimits::chatEffectiveMaxMb(),
+                'chat_is_capped_by_php' => UploadLimits::chatIsCappedByPhp(),
+                'php_upload_max' => UploadLimits::phpUploadMaxRaw() ?: 'Unlimited',
+                'php_post_max' => UploadLimits::phpPostMaxRaw() ?: 'Unlimited',
+                'php_memory_limit' => UploadLimits::phpMemoryLimitRaw() ?: 'Unlimited',
+                'php_ini_path' => php_ini_loaded_file() ?: 'Unknown',
+            ] : null,
             'systemInfo' => $isSuperAdmin ? [
+                'thumbnail_engines' => $thumbs->capabilities(),
                 'php_version' => PHP_VERSION,
                 'laravel_version' => app()->version(),
                 'environment' => app()->environment(),
@@ -221,6 +240,7 @@ class SettingsController extends Controller
             if ($stats['failed'] > 0) {
                 $message .= ", {$stats['failed']} failed";
             }
+
             return back()->with($stats['failed'] > 0 ? 'error' : 'success', $message.'.');
         }
 
@@ -252,6 +272,47 @@ class SettingsController extends Controller
         }
 
         return back()->with($stats['failed'] > 0 ? 'error' : 'success', $message.'.');
+    }
+
+    public function updateUploadSettings(Request $request): RedirectResponse
+    {
+        abort_unless($request->user()->hasRole(UserRole::SuperAdmin->value), 403);
+
+        $validated = $request->validate([
+            'max_upload_size_mb' => [
+                'required',
+                'integer',
+                'min:'.UploadLimits::MIN_MB,
+                'max:'.UploadLimits::MAX_MB,
+            ],
+            'chat_max_upload_size_mb' => [
+                'sometimes',
+                'required',
+                'integer',
+                'min:'.UploadLimits::MIN_MB,
+                'max:'.UploadLimits::MAX_MB,
+            ],
+        ]);
+
+        $driveMb = (int) $validated['max_upload_size_mb'];
+        Setting::setValue(UploadLimits::SETTING_KEY, (string) $driveMb);
+        $driveLabel = UploadLimits::formatBytes($driveMb * 1024 * 1024);
+
+        $hasChat = array_key_exists('chat_max_upload_size_mb', $validated);
+        if ($hasChat) {
+            $chatMb = (int) $validated['chat_max_upload_size_mb'];
+            Setting::setValue(UploadLimits::CHAT_SETTING_KEY, (string) $chatMb);
+            $chatLabel = UploadLimits::formatBytes($chatMb * 1024 * 1024);
+            $message = "Upload limits saved (Drive: {$driveLabel}, Chat: {$chatLabel}).";
+        } else {
+            $message = "Drive max upload size set to {$driveLabel}.";
+        }
+
+        if (UploadLimits::isCappedByPhp() || ($hasChat && UploadLimits::chatIsCappedByPhp())) {
+            $message .= ' Note: active PHP limits still cap uploads at '.UploadLimits::formatBytes(UploadLimits::phpCeilingBytes()).'.';
+        }
+
+        return back()->with('success', $message);
     }
 
     private function databaseSessionsAvailable(): bool
