@@ -89,7 +89,30 @@ class SettingsController extends Controller
                 'files_outside_current' => $storage->countFilesOutside($storage->currentRoot()),
             ] : null,
             'mountedDirectories' => $isSuperAdmin && Schema::hasTable('mounted_directories')
-                ? MountedDirectory::query()->orderBy('name')->get()->map(fn (MountedDirectory $m) => $mounts->mountSummary($m))->values()
+                ? MountedDirectory::query()
+                    ->when(
+                        Schema::hasTable('mounted_directory_permissions'),
+                        fn ($q) => $q->with(['userPermissions.user.roles', 'userPermissions.granter:id,name'])
+                    )
+                    ->orderBy('name')
+                    ->get()
+                    ->map(fn (MountedDirectory $m) => $mounts->mountSummary($m, $user, true))
+                    ->values()
+                : [],
+            'assignableMountUsers' => $isSuperAdmin
+                ? \App\Models\User::query()
+                    ->whereDoesntHave('roles', fn ($q) => $q->where('name', UserRole::SuperAdmin->value))
+                    ->with('roles')
+                    ->orderBy('name')
+                    ->get()
+                    ->map(fn (\App\Models\User $member) => [
+                        'id' => $member->id,
+                        'name' => $member->name,
+                        'username' => $member->username,
+                        'role_label' => UserRole::tryFrom((string) ($member->getRoleNames()->first() ?? 'user'))?->label() ?? 'Member',
+                        'avatar_url' => $member->avatarUrl(),
+                    ])
+                    ->values()
                 : [],
             'uploadSettings' => $isSuperAdmin ? [
                 'max_upload_size_mb' => UploadLimits::configuredMb(),

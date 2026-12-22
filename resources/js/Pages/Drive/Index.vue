@@ -614,17 +614,26 @@ const visibilityBadgeClass = (visibility) =>
 
             <!-- Super Admin Custom Directories -->
             <section
-                v-if="isSuperAdmin && !currentFolder && ((mountedDirectories?.length ?? 0) > 0 || !search)"
+                v-if="!currentFolder && ((mountedDirectories?.length ?? 0) > 0 || (isSuperAdmin && !search))"
                 class="overflow-hidden rounded-md border border-line bg-surface"
             >
                 <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-canvas-inset px-3.5 py-2 sm:px-4">
                     <div class="flex min-w-0 items-center gap-2">
-                        <h2 class="text-sm font-semibold text-ink">Custom directories</h2>
-                        <span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold leading-none text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300">
-                            Super Admin only
+                        <h2 class="text-sm font-semibold text-ink">{{ isSuperAdmin ? 'Custom directories' : 'Shared directories' }}</h2>
+                        <span
+                            v-if="isSuperAdmin"
+                            class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold leading-none text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300"
+                        >
+                            Super Admin
+                        </span>
+                        <span
+                            v-else
+                            class="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold leading-none text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/60 dark:text-sky-300"
+                        >
+                            Shared with you
                         </span>
                     </div>
-                    <Link href="/settings" class="text-xs font-medium text-link hover:underline">
+                    <Link v-if="isSuperAdmin" href="/settings" class="text-xs font-medium text-link hover:underline">
                         Manage in Settings
                     </Link>
                 </div>
@@ -665,8 +674,11 @@ const visibilityBadgeClass = (visibility) =>
                                     {{ mount.effective_writable ? 'RW' : 'RO' }}
                                 </span>
                             </div>
-                            <p class="truncate font-mono text-[11px] text-ink-subtle" :title="mount.root_path">
+                            <p v-if="mount.root_path" class="truncate font-mono text-[11px] text-ink-subtle" :title="mount.root_path">
                                 {{ mount.root_path }}
+                            </p>
+                            <p v-else class="truncate text-[11px] text-ink-subtle">
+                                {{ mount.effective_writable ? 'Read & write access' : 'Read-only access' }}
                             </p>
                             <p v-if="mount.free_space_human" class="truncate text-[11px] text-ink-muted">
                                 {{ mount.free_space_human }} free

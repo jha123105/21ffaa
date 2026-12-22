@@ -19,6 +19,7 @@ const props = defineProps({
     storageSettings: Object,
     uploadSettings: Object,
     mountedDirectories: { type: Array, default: () => [] },
+    assignableMountUsers: { type: Array, default: () => [] },
     systemInfo: Object,
 });
 
@@ -314,6 +315,79 @@ const editMountForm = useForm({
     is_enabled: true,
 });
 const removingMountId = ref(null);
+const managingAccessMountId = ref(null);
+const newAccessUserId = ref('');
+const newAccessCanWrite = ref(false);
+const savingAccess = ref(false);
+
+const availableUsersForMount = (mount) => {
+    const existingIds = new Set((mount.permissions || []).map((p) => Number(p.user_id)));
+    return (props.assignableMountUsers || []).filter((u) => !existingIds.has(Number(u.id)));
+};
+
+const toggleManageAccess = (mount) => {
+    if (managingAccessMountId.value === mount.id) {
+        managingAccessMountId.value = null;
+        return;
+    }
+    editingMountId.value = null;
+    managingAccessMountId.value = mount.id;
+    newAccessUserId.value = '';
+    newAccessCanWrite.value = false;
+};
+
+const grantMountAccess = (mount) => {
+    if (!newAccessUserId.value || savingAccess.value) return;
+    savingAccess.value = true;
+    router.put(
+        `/settings/mounts/${mount.id}/permissions`,
+        {
+            user_id: Number(newAccessUserId.value),
+            can_write: Boolean(newAccessCanWrite.value),
+        },
+        {
+            preserveScroll: true,
+            onSuccess: (p) => {
+                if (!p?.props?.flash?.error) {
+                    newAccessUserId.value = '';
+                    newAccessCanWrite.value = false;
+                }
+            },
+            onFinish: () => {
+                savingAccess.value = false;
+            },
+        }
+    );
+};
+
+const toggleMountUserWrite = (mount, perm) => {
+    if (savingAccess.value) return;
+    savingAccess.value = true;
+    router.put(
+        `/settings/mounts/${mount.id}/permissions`,
+        {
+            user_id: Number(perm.user_id),
+            can_write: !perm.can_write,
+        },
+        {
+            preserveScroll: true,
+            onFinish: () => {
+                savingAccess.value = false;
+            },
+        }
+    );
+};
+
+const revokeMountAccess = (mount, perm) => {
+    if (savingAccess.value) return;
+    savingAccess.value = true;
+    router.delete(`/settings/mounts/${mount.id}/permissions/${perm.id}`, {
+        preserveScroll: true,
+        onFinish: () => {
+            savingAccess.value = false;
+        },
+    });
+};
 
 const submitAddMount = () => {
     addMountForm.post('/settings/mounts', {
@@ -328,6 +402,7 @@ const submitAddMount = () => {
 };
 
 const startEditMount = (mount) => {
+    managingAccessMountId.value = null;
     editingMountId.value = mount.id;
     editMountForm.clearErrors();
     editMountForm.name = mount.name;
@@ -370,6 +445,9 @@ const removeMount = async (mount) => {
             }
             if (editingMountId.value === mount.id) {
                 editingMountId.value = null;
+            }
+            if (managingAccessMountId.value === mount.id) {
+                managingAccessMountId.value = null;
             }
         },
     });
@@ -866,7 +944,7 @@ const removeMount = async (mount) => {
 
                         <div class="space-y-4 p-4">
                             <p class="text-xs text-ink-subtle">
-                                Mount existing local folders (such as a large media library) directly inside <strong>Drive</strong> without moving or copying files. Only Super Admins can see or access these folders. Removing a shortcut never deletes files on disk.
+                                Mount existing local folders (such as a large media library) directly inside <strong>Drive</strong> without moving or copying files. Super Admins always have full access; use <strong>Access</strong> to share specific folders as Read-only or Read &amp; write with other users. Removing a shortcut never deletes files on disk.
                             </p>
 
                             <!-- Existing mounted directories -->
@@ -898,6 +976,12 @@ const removeMount = async (mount) => {
                                                     {{ mount.allow_write ? (mount.is_writable ? 'Read & write' : 'Write blocked by OS') : 'Read-only' }}
                                                 </span>
                                                 <span
+                                                    v-if="mount.permissions?.length"
+                                                    class="rounded-full border border-line bg-surface px-2 py-0.5 text-[11px] font-medium leading-none text-ink-muted"
+                                                >
+                                                    {{ mount.permissions.length }} shared
+                                                </span>
+                                                <span
                                                     v-if="!mount.accessible"
                                                     class="rounded-full border border-danger-line bg-danger-soft px-2 py-0.5 text-[11px] font-semibold leading-none text-danger"
                                                 >
@@ -921,6 +1005,13 @@ const removeMount = async (mount) => {
                                             </Link>
                                             <button
                                                 type="button"
+                                                @click="toggleManageAccess(mount)"
+                                                class="rounded-md border border-line bg-btn-bg px-2.5 py-1 text-xs font-medium text-ink hover:bg-btn-hover"
+                                            >
+                                                {{ managingAccessMountId === mount.id ? 'Close access' : `Access (${mount.permissions?.length ?? 0})` }}
+                                            </button>
+                                            <button
+                                                type="button"
                                                 @click="startEditMount(mount)"
                                                 class="rounded-md border border-line bg-btn-bg px-2.5 py-1 text-xs font-medium text-ink hover:bg-btn-hover"
                                             >
@@ -935,6 +1026,118 @@ const removeMount = async (mount) => {
                                                 {{ removingMountId === mount.id ? 'Removing…' : 'Remove' }}
                                             </button>
                                         </div>
+                                    </div>
+
+                                    <!-- Shared Access Panel -->
+                                    <div
+                                        v-if="editingMountId !== mount.id && managingAccessMountId === mount.id"
+                                        class="mt-3 space-y-3 border-t border-line pt-3"
+                                    >
+                                        <div class="flex flex-wrap items-center justify-between gap-2">
+                                            <p class="text-xs font-semibold text-ink">Shared user access</p>
+                                            <span class="text-[11px] text-ink-subtle">
+                                                Super Admins always have full access.
+                                            </span>
+                                        </div>
+
+                                        <div v-if="mount.permissions?.length" class="divide-y divide-line overflow-hidden rounded-md border border-line bg-surface">
+                                            <div
+                                                v-for="perm in mount.permissions"
+                                                :key="perm.id"
+                                                class="flex flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
+                                            >
+                                                <div class="flex min-w-0 items-center gap-2.5">
+                                                    <img
+                                                        v-if="perm.user_avatar_url"
+                                                        :src="perm.user_avatar_url"
+                                                        :alt="perm.user_name"
+                                                        class="h-7 w-7 shrink-0 rounded-full border border-line object-cover"
+                                                    />
+                                                    <span
+                                                        v-else
+                                                        class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-canvas-inset text-[11px] font-semibold text-ink-muted"
+                                                    >
+                                                        {{ (perm.user_name || '?').charAt(0).toUpperCase() }}
+                                                    </span>
+                                                    <div class="min-w-0">
+                                                        <div class="flex flex-wrap items-center gap-1.5">
+                                                            <span class="truncate text-xs font-semibold text-ink">{{ perm.user_name }}</span>
+                                                            <span class="rounded-full border border-line bg-canvas px-1.5 py-0.5 text-[10px] font-medium leading-none text-ink-muted">
+                                                                {{ perm.user_role_label }}
+                                                            </span>
+                                                            <span
+                                                                v-if="perm.can_write && !mount.allow_write"
+                                                                class="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold leading-none text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300"
+                                                            >
+                                                                Capped to RO by folder
+                                                            </span>
+                                                        </div>
+                                                        <p class="truncate text-[11px] text-ink-subtle">@{{ perm.user_username }}</p>
+                                                    </div>
+                                                </div>
+
+                                                <div class="flex shrink-0 items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        :disabled="savingAccess"
+                                                        @click="toggleMountUserWrite(mount, perm)"
+                                                        class="rounded-md border px-2 py-1 text-[11px] font-semibold disabled:opacity-50"
+                                                        :class="
+                                                            perm.can_write
+                                                                ? 'border-sky-200 bg-sky-50 text-sky-800 hover:opacity-90 dark:border-sky-800/60 dark:bg-sky-950/60 dark:text-sky-300'
+                                                                : 'border-line bg-canvas text-ink-muted hover:bg-btn-hover'
+                                                        "
+                                                    >
+                                                        {{ perm.can_write ? 'Read & write' : 'Read-only' }}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        :disabled="savingAccess"
+                                                        @click="revokeMountAccess(mount, perm)"
+                                                        class="rounded-md border border-danger-line bg-danger-soft px-2 py-1 text-[11px] font-semibold text-danger hover:opacity-90 disabled:opacity-50"
+                                                    >
+                                                        Remove
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <p v-else class="text-xs text-ink-muted">
+                                            No other users have access to this directory yet.
+                                        </p>
+
+                                        <form
+                                            v-if="availableUsersForMount(mount).length"
+                                            @submit.prevent="grantMountAccess(mount)"
+                                            class="flex flex-wrap items-center gap-2"
+                                        >
+                                            <select
+                                                v-model="newAccessUserId"
+                                                required
+                                                class="min-w-[180px] flex-1 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-ink outline-none focus:border-link focus:ring-2 focus:ring-link/25"
+                                            >
+                                                <option value="" disabled>Select user to add…</option>
+                                                <option v-for="u in availableUsersForMount(mount)" :key="u.id" :value="String(u.id)">
+                                                    {{ u.name }} (@{{ u.username }}) — {{ u.role_label }}
+                                                </option>
+                                            </select>
+                                            <select
+                                                v-model="newAccessCanWrite"
+                                                class="rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-ink outline-none focus:border-link focus:ring-2 focus:ring-link/25"
+                                            >
+                                                <option :value="false">Read-only</option>
+                                                <option :value="true">Read &amp; write</option>
+                                            </select>
+                                            <button
+                                                type="submit"
+                                                :disabled="savingAccess || !newAccessUserId"
+                                                class="rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-60"
+                                            >
+                                                Add user
+                                            </button>
+                                        </form>
+                                        <p v-else class="text-[11px] text-ink-subtle">
+                                            All non-Super-Admin users already have access (or no other accounts exist yet).
+                                        </p>
                                     </div>
 
                                     <!-- Edit mode -->

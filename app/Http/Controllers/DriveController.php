@@ -182,13 +182,9 @@ class DriveController extends Controller
             'folderPermissions' => $folderPermissions,
             'assignableUsers' => $assignableUsers,
             'isSuperAdmin' => $isSuperAdmin,
-            'mountedDirectories' => ($isSuperAdmin && $currentFolder === null)
-                ? MountedDirectory::query()
-                    ->where('is_enabled', true)
-                    ->when($search !== '', fn ($q) => $q->where('name', 'like', "%{$search}%"))
-                    ->orderBy('name')
-                    ->get()
-                    ->map(fn (MountedDirectory $m) => $mounts->mountSummary($m))
+            'mountedDirectories' => $currentFolder === null
+                ? $mounts->accessibleMountsFor($user, $search, true)
+                    ->map(fn (MountedDirectory $m) => $mounts->mountSummary($m, $user))
                     ->values()
                 : [],
         ]);

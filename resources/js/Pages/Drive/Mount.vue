@@ -10,6 +10,7 @@ const { confirm } = useConfirm();
 
 const props = defineProps({
     mount: Object,
+    isSuperAdmin: { type: Boolean, default: false },
     allMounts: { type: Array, default: () => [] },
     currentPath: { type: String, default: '' },
     breadcrumbs: { type: Array, default: () => [] },
@@ -505,8 +506,17 @@ onBeforeUnmount(() => {
                         &larr; Drive
                     </Link>
 
-                    <span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300">
-                        Super Admin only
+                    <span
+                        v-if="isSuperAdmin"
+                        class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/60 dark:text-amber-300"
+                    >
+                        Super Admin
+                    </span>
+                    <span
+                        v-else
+                        class="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-800 dark:border-sky-800/60 dark:bg-sky-950/60 dark:text-sky-300"
+                    >
+                        Shared folder
                     </span>
 
                     <span
@@ -540,6 +550,7 @@ onBeforeUnmount(() => {
                         + Folder
                     </button>
                     <Link
+                        v-if="isSuperAdmin"
                         href="/settings"
                         class="text-xs font-medium text-link hover:underline"
                     >
@@ -620,7 +631,7 @@ onBeforeUnmount(() => {
                         </button>
                     </template>
                 </nav>
-                <span class="truncate font-mono text-[11px] text-ink-subtle" :title="mount.root_path">
+                <span v-if="mount.root_path" class="truncate font-mono text-[11px] text-ink-subtle" :title="mount.root_path">
                     {{ counts.folders }} folders &middot; {{ counts.files }} files
                 </span>
             </div>

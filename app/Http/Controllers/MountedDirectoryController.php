@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Enums\UserRole;
 use App\Models\MountedDirectory;
+use App\Models\MountedDirectoryPermission;
+use App\Models\User;
 use App\Services\MountedDirectoryService;
 use App\Support\UploadLimits;
 use Illuminate\Http\JsonResponse;
@@ -18,7 +20,10 @@ class MountedDirectoryController extends Controller
 {
     public function show(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): Response
     {
-        $this->requireSuperAdmin($request);
+        $user = $request->user();
+        $isSuperAdmin = $user->hasRole(UserRole::SuperAdmin->value);
+
+        $this->requireMountAccess($request, $mountedDirectory, $service);
         abort_unless($mountedDirectory->is_enabled, 404, 'This custom directory is disabled.');
 
         $rawPath = (string) $request->query('path', '');
@@ -30,15 +35,13 @@ class MountedDirectoryController extends Controller
         $listing = $service->listDirectory($mountedDirectory, $rawPath, $search, $sort, $dir, $page, 60);
         $postMaxBytes = UploadLimits::phpPostMaxBytes();
 
-        $allMounts = MountedDirectory::query()
-            ->where('is_enabled', true)
-            ->orderBy('name')
-            ->get()
-            ->map(fn (MountedDirectory $m) => $service->mountSummary($m))
+        $allMounts = $service->accessibleMountsFor($user, '', true)
+            ->map(fn (MountedDirectory $m) => $service->mountSummary($m, $user))
             ->values();
 
         return Inertia::render('Drive/Mount', [
-            'mount' => $service->mountSummary($mountedDirectory),
+            'mount' => $service->mountSummary($mountedDirectory, $user),
+            'isSuperAdmin' => $isSuperAdmin,
             'allMounts' => $allMounts,
             'currentPath' => $listing['ok'] ? $listing['current_path'] : ($service->normalizeRelativePath($rawPath) ?? ''),
             'breadcrumbs' => $listing['ok'] ? $listing['breadcrumbs'] : [],
@@ -62,7 +65,7 @@ class MountedDirectoryController extends Controller
 
     public function stream(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): BinaryFileResponse|StreamedResponse
     {
-        $this->requireSuperAdmin($request);
+        $this->requireMountAccess($request, $mountedDirectory, $service);
         abort_unless($mountedDirectory->is_enabled, 404);
 
         $resolved = $service->resolveExisting($mountedDirectory, (string) $request->query('path', ''));
@@ -119,7 +122,7 @@ class MountedDirectoryController extends Controller
 
     public function download(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): BinaryFileResponse
     {
-        $this->requireSuperAdmin($request);
+        $this->requireMountAccess($request, $mountedDirectory, $service);
         abort_unless($mountedDirectory->is_enabled, 404);
 
         $resolved = $service->resolveExisting($mountedDirectory, (string) $request->query('path', ''));
@@ -134,7 +137,7 @@ class MountedDirectoryController extends Controller
 
     public function thumbnail(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): BinaryFileResponse
     {
-        $this->requireSuperAdmin($request);
+        $this->requireMountAccess($request, $mountedDirectory, $service);
         abort_unless($mountedDirectory->is_enabled, 404);
 
         $resolved = $service->resolveExisting($mountedDirectory, (string) $request->query('path', ''));
@@ -156,8 +159,7 @@ class MountedDirectoryController extends Controller
 
     public function storeFolder(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): RedirectResponse
     {
-        $this->requireSuperAdmin($request);
-        abort_unless($mountedDirectory->is_enabled && $mountedDirectory->allow_write, 403, 'This directory is read-only.');
+        $this->requireMountWriteAccess($request, $mountedDirectory, $service);
 
         $validated = $request->validate([
             'path' => ['nullable', 'string', 'max:2000'],
@@ -174,8 +176,7 @@ class MountedDirectoryController extends Controller
 
     public function storeFiles(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): JsonResponse|RedirectResponse
     {
-        $this->requireSuperAdmin($request);
-        abort_unless($mountedDirectory->is_enabled && $mountedDirectory->allow_write, 403, 'This directory is read-only.');
+        $this->requireMountWriteAccess($request, $mountedDirectory, $service);
 
         $maxKb = UploadLimits::effectiveMaxKb();
         $maxLabel = UploadLimits::effectiveLabel();
@@ -231,8 +232,7 @@ class MountedDirectoryController extends Controller
 
     public function rename(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): RedirectResponse
     {
-        $this->requireSuperAdmin($request);
-        abort_unless($mountedDirectory->is_enabled && $mountedDirectory->allow_write, 403, 'This directory is read-only.');
+        $this->requireMountWriteAccess($request, $mountedDirectory, $service);
 
         $validated = $request->validate([
             'path' => ['required', 'string', 'max:2000'],
@@ -249,8 +249,7 @@ class MountedDirectoryController extends Controller
 
     public function destroyItem(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): RedirectResponse
     {
-        $this->requireSuperAdmin($request);
-        abort_unless($mountedDirectory->is_enabled && $mountedDirectory->allow_write, 403, 'This directory is read-only.');
+        $this->requireMountWriteAccess($request, $mountedDirectory, $service);
 
         $validated = $request->validate([
             'path' => ['required', 'string', 'max:2000'],
@@ -353,6 +352,62 @@ class MountedDirectoryController extends Controller
         $mountedDirectory->delete();
 
         return back()->with('success', "Removed \"{$label}\" from Drive. Your files on disk were not touched.");
+    }
+
+    public function savePermission(Request $request, MountedDirectory $mountedDirectory): RedirectResponse
+    {
+        $this->requireSuperAdmin($request);
+
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'can_write' => ['nullable', 'boolean'],
+        ]);
+
+        $target = User::findOrFail($validated['user_id']);
+        if ($target->hasRole(UserRole::SuperAdmin->value)) {
+            return back()->with('error', 'Super Admins already have full access to all custom directories.');
+        }
+
+        $canWrite = (bool) ($validated['can_write'] ?? false);
+
+        MountedDirectoryPermission::updateOrCreate(
+            [
+                'mounted_directory_id' => $mountedDirectory->id,
+                'user_id' => $target->id,
+            ],
+            [
+                'can_write' => $canWrite,
+                'granted_by' => $request->user()->id,
+            ]
+        );
+
+        $mode = $canWrite ? 'Read & write' : 'Read-only';
+
+        return back()->with('success', "Set {$target->name}'s access on \"{$mountedDirectory->name}\" to {$mode}.");
+    }
+
+    public function destroyPermission(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryPermission $permission): RedirectResponse
+    {
+        $this->requireSuperAdmin($request);
+        abort_unless($permission->mounted_directory_id === $mountedDirectory->id, 404);
+
+        $name = $permission->user?->name ?? 'User';
+        $permission->delete();
+
+        return back()->with('success', "Removed {$name}'s access to \"{$mountedDirectory->name}\".");
+    }
+
+    private function requireMountAccess(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): void
+    {
+        $user = $request->user();
+        abort_unless($user && $service->userHasAccess($user, $mountedDirectory), 403, 'You do not have access to this directory.');
+    }
+
+    private function requireMountWriteAccess(Request $request, MountedDirectory $mountedDirectory, MountedDirectoryService $service): void
+    {
+        $this->requireMountAccess($request, $mountedDirectory, $service);
+        abort_unless($mountedDirectory->is_enabled, 404, 'This custom directory is disabled.');
+        abort_unless($service->userCanWrite($request->user(), $mountedDirectory), 403, 'This directory is read-only for your account.');
     }
 
     private function requireSuperAdmin(Request $request): void

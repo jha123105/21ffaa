@@ -3,6 +3,11 @@
 namespace App\Services;
 
 use App\Models\MountedDirectory;
+use App\Enums\UserRole;
+use App\Models\MountedDirectoryPermission;
+use App\Models\User;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 use DirectoryIterator;
 use FilesystemIterator;
 use Illuminate\Http\UploadedFile;
@@ -656,25 +661,121 @@ class MountedDirectoryService
         }
     }
 
-    public function mountSummary(MountedDirectory $mount): array
+    public function userHasAccess(User $user, MountedDirectory $mount): bool
     {
+        if ($user->hasRole(UserRole::SuperAdmin->value)) {
+            return true;
+        }
+        if (! $mount->is_enabled || ! Schema::hasTable('mounted_directory_permissions')) {
+            return false;
+        }
+
+        return $this->permissionFor($user, $mount) !== null;
+    }
+
+    public function userCanWrite(User $user, MountedDirectory $mount): bool
+    {
+        if (! $mount->is_enabled || ! $mount->allow_write) {
+            return false;
+        }
+        if ($user->hasRole(UserRole::SuperAdmin->value)) {
+            return true;
+        }
+        if (! Schema::hasTable('mounted_directory_permissions')) {
+            return false;
+        }
+
+        $perm = $this->permissionFor($user, $mount);
+
+        return $perm !== null && (bool) $perm->can_write;
+    }
+
+    public function accessibleMountsFor(User $user, string $search = '', bool $onlyEnabled = true): Collection
+    {
+        if (! Schema::hasTable('mounted_directories')) {
+            return collect();
+        }
+
+        $isSuperAdmin = $user->hasRole(UserRole::SuperAdmin->value);
+        if (! $isSuperAdmin && ! Schema::hasTable('mounted_directory_permissions')) {
+            return collect();
+        }
+
+        $query = MountedDirectory::query();
+        if ($onlyEnabled) {
+            $query->where('is_enabled', true);
+        }
+        if ($search !== '') {
+            $query->where('name', 'like', "%{$search}%");
+        }
+        if (! $isSuperAdmin) {
+            $query
+                ->whereHas('userPermissions', fn ($q) => $q->where('user_id', $user->id))
+                ->with(['userPermissions' => fn ($q) => $q->where('user_id', $user->id)]);
+        }
+
+        return $query->orderBy('name')->get();
+    }
+
+    private function permissionFor(User $user, MountedDirectory $mount): ?MountedDirectoryPermission
+    {
+        if ($mount->relationLoaded('userPermissions')) {
+            return $mount->userPermissions->firstWhere('user_id', $user->id);
+        }
+
+        return MountedDirectoryPermission::query()
+            ->where('mounted_directory_id', $mount->id)
+            ->where('user_id', $user->id)
+            ->first();
+    }
+
+    public function mountSummary(MountedDirectory $mount, ?User $user = null, bool $includePermissions = false): array
+    {
+        $isSuperAdminView = $user === null || $user->hasRole(UserRole::SuperAdmin->value);
         $real = $this->mountRealRoot($mount);
         $accessible = $real !== null && is_readable($real);
         $writable = $accessible && is_writable($real);
 
-        return [
+        $permCanWrite = true;
+        if (! $isSuperAdminView) {
+            $perm = Schema::hasTable('mounted_directory_permissions') ? $this->permissionFor($user, $mount) : null;
+            $permCanWrite = $perm !== null && (bool) $perm->can_write;
+        }
+
+        $summary = [
             'id' => $mount->id,
             'name' => $mount->name,
-            'root_path' => $mount->root_path,
+            'root_path' => $isSuperAdminView ? $mount->root_path : null,
             'is_enabled' => (bool) $mount->is_enabled,
-            'allow_write' => (bool) $mount->allow_write,
+            'allow_write' => (bool) $mount->allow_write && $permCanWrite,
             'accessible' => $accessible,
             'is_writable' => $writable,
-            'effective_writable' => (bool) $mount->allow_write && $writable,
-            'free_space_human' => $accessible ? $this->storage->humanBytes($this->storage->freeBytes($real)) : null,
-            'total_space_human' => $accessible ? $this->storage->humanBytes($this->storage->totalBytes($real)) : null,
+            'effective_writable' => (bool) $mount->allow_write && $permCanWrite && $writable,
+            'free_space_human' => ($isSuperAdminView && $accessible) ? $this->storage->humanBytes($this->storage->freeBytes($real)) : null,
+            'total_space_human' => ($isSuperAdminView && $accessible) ? $this->storage->humanBytes($this->storage->totalBytes($real)) : null,
             'url' => route('drive.mounts.show', $mount->id),
         ];
+
+        if ($includePermissions && $isSuperAdminView) {
+            $summary['permissions'] = Schema::hasTable('mounted_directory_permissions') && $mount->relationLoaded('userPermissions')
+                ? $mount->userPermissions
+                    ->sortBy(fn (MountedDirectoryPermission $p) => strtolower($p->user?->name ?? ''))
+                    ->values()
+                    ->map(fn (MountedDirectoryPermission $p) => [
+                        'id' => $p->id,
+                        'user_id' => $p->user_id,
+                        'user_name' => $p->user?->name ?? 'Deleted User',
+                        'user_username' => $p->user?->username ?? '',
+                        'user_role_label' => UserRole::tryFrom((string) ($p->user?->getRoleNames()->first() ?? 'user'))?->label() ?? 'Member',
+                        'user_avatar_url' => $p->user?->avatarUrl(),
+                        'can_write' => (bool) $p->can_write,
+                        'granted_by' => $p->granter?->name ?? 'System',
+                    ])
+                    ->all()
+                : [];
+        }
+
+        return $summary;
     }
 
     public function humanBytes(int $bytes): string

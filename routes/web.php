@@ -67,6 +67,12 @@ Route::middleware('auth')->group(function () {
         Route::delete('/mounts/{mountedDirectory}', [MountedDirectoryController::class, 'destroyMount'])
             ->middleware('role:super-admin')
             ->name('mounts.destroy');
+        Route::put('/mounts/{mountedDirectory}/permissions', [MountedDirectoryController::class, 'savePermission'])
+            ->middleware('role:super-admin')
+            ->name('mounts.permissions.save');
+        Route::delete('/mounts/{mountedDirectory}/permissions/{permission}', [MountedDirectoryController::class, 'destroyPermission'])
+            ->middleware('role:super-admin')
+            ->name('mounts.permissions.destroy');
     });
 
     Route::get('/dashboard', function (Request $request, \App\Services\DriveAccessService $access) {
@@ -143,8 +149,7 @@ Route::middleware('auth')->group(function () {
         Route::patch('/files/{driveFile}', [DriveController::class, 'updateFile'])->name('files.update');
         Route::delete('/files/{driveFile}', [DriveController::class, 'destroyFile'])->name('files.destroy');
 
-        Route::middleware('role:super-admin')
-            ->prefix('mounts')
+        Route::prefix('mounts')
             ->name('mounts.')
             ->group(function () {
                 Route::get('/{mountedDirectory}', [MountedDirectoryController::class, 'show'])->name('show');
